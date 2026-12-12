@@ -461,7 +461,7 @@ function renderResult() {
       el("b", { class: "n", text: fmt(j.S[k2], 1) })));
   const tabs = [["notes", "Vì sao mất điểm"], ["comp", "Thành phần"], ["taste", "Vị và hương"], ["tex", "Kết cấu"], ["biz", "Kinh doanh"], ["log", "Nhật ký nấu"]];
   const tabBar = el("div", { class: "tabs" }, tabs.map(([id, n]) => el("button", { class: "tab" + (resTab === id ? " on" : ""), text: n, on: { click: () => { resTab = id; renderResult(); } } })));
-  $("#res").replaceChildren(hero, reasons, ...dims, tabBar, resultTab(j, L, ref),
+  $("#res").replaceChildren(...[hero, reasons, ...dims, tabBar, resultTab(j, L, ref)].filter(Boolean),
     el("div", { class: "row wrap-gap" }, el("button", { class: "btn ghost", text: "Tải kết quả (.xlsx)", on: { click: exportResult } }),
       el("button", { class: "btn ghost", text: "Tải kịch bản (.json)", on: { click: () => download(`kich-ban-${j.dish.id}.json`, JSON.stringify({ dish: j.dish.id, actions: L.script }, null, 1), "application/json") } })));
 }
