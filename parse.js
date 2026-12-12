@@ -72,6 +72,7 @@ export function parseWorkbook(XLSX, wb, fileName = "") {
   const prices = {};
   rowsOf(XLSX, wb, "Bảng giá").slice(1).forEach((r) => { const n = str(r[1]); if (n) prices[n] = { unit: str(r[3]), price: num(r[4]), perG: num(r[5]) }; });
   for (const [n, p] of Object.entries(prices)) if (dm[n] && !dm[n].priceG) dm[n].priceG = p.perG || p.price / 1000;
+  for (const [n, p] of Object.entries(prices)) if (dm[n]) dm[n].liquid = p.unit === "lít";
   const groups = {};
   rowsOf(XLSX, wb, "Độ tươi").slice(1).forEach((r) => {
     const n = str(r[0]); if (!n || !r[1] && r[1] !== 0) return;

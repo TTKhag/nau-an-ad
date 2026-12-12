@@ -1,57 +1,59 @@
-# Bếp thử Quán Âm Dương
+# Bếp thử Quán Âm Dương v6
 
-Trang web tĩnh để thử công thức nấu của game Quán Âm Dương trên dữ liệu thật của file Excel. Bộ tính chạy hoàn toàn trên trình duyệt và dùng đúng công thức của sheet "Tính độ ngon". Đã đối chiếu 30 tình huống mẫu: điểm, hạng, số phần và lợi nhuận đều khớp với Excel.
+Trang web tĩnh để nấu thử 14 món của game theo mô hình v6 (mô phỏng bếp theo trạng thái) và xem độ ngon, số bát, chi phí, lợi nhuận.
 
-## Làm được gì
+## Hai chế độ nấu
 
-1. **Nạp công thức:** chọn file Excel (.xlsx) cùng cấu trúc, hoặc dùng file mặc định trong `data/`. Trang tự kiểm tra dữ liệu (vai trò thiếu, nguyên liệu chưa có giá, nền nồi, liều tham chiếu mâu thuẫn với khoảng vị...).
-2. **Chọn món:** danh sách món lấy từ sheet Món ăn.
-3. **Chuẩn bị nguyên liệu:** nhập số người, bấm "Điền theo công thức chuẩn" rồi chỉnh. Nguyên liệu xếp theo vai trò, có nhãn Bắt buộc, Chuẩn, Tùy chọn.
-   - Đổi sang nguyên liệu thay thế (kèm điểm tương thích và hệ số quy đổi).
-   - Chỉnh lượng, chọn bước cho vào nồi.
-   - Chọn lô trong kho hoặc tự nhập số ngày bảo quản để tính độ tươi.
-   - Thêm nguyên liệu ngoài công thức.
-4. **Nấu:** mỗi bước chỉnh được lửa (nhỏ hơn, lớn hơn, tự nhập °C) và số phút. Tại mỗi mốc nếm:
-   - Bấm **Nếm thử** để xem vị lúc đó và dự báo khi xong.
-   - Bấm **Nêm theo gợi ý** để tự thêm gia vị hoặc nước vào đúng bước, có tính giới hạn pha loãng.
-5. **Bán:** đặt giá bán, lượng khách quan tâm, số phần muốn bán tối đa.
-6. **Kết quả:**
-   - Số phần phục vụ được (cho bao nhiêu người), số phần của nồi, điểm nghẽn.
-   - Điểm và hạng, lý do bị chặn.
-   - Chi phí mỗi phần, giá thị trường, giá khách quen, giá khách sẵn sàng trả, độ hút khách, doanh thu, hao hụt, lợi nhuận.
-   - Các bảng chi tiết: hồ sơ vị, vai trò, quy trình, mốc nếm, nguyên liệu, thử giá.
-   - Tải kết quả ra file .xlsx hoặc lưu vào lịch sử để so sánh các lần nấu (lưu trong trình duyệt).
+- **Nấu theo công thức chuẩn**: chọn số người ăn; các bước mẫu tự nhân theo số người. Sửa lượng, lửa, số phút từng bước, hoặc bỏ chọn một bước để bỏ qua. Bấm "Mở các bước này trong Bếp tự do" để nấu tiếp bằng tay.
+- **Bếp tự do**: không có bước gợi ý sẵn.
+  - Lấy nguyên liệu ra thớt (có độ tươi).
+  - Sơ chế theo nhóm nấu: vo, ngâm, chặt, thái, xé (chỉ khi đã chín)... Ướp với gia vị tự chọn.
+  - Bắc nồi, chảo, vỉ, xửng, thau. Luộc là nồi có nước, chiên là chảo có dầu, nướng là vỉ, hấp là xửng.
+  - Chỉnh lửa, đậy nắp, đổ nước, nêm, cho vào, vớt ra, đổ bỏ nước chần.
+  - "Đun thêm N phút" chạy mọi nồi trên bếp cùng lúc.
+  - "Nếm" cho biết vị nước trong nồi đang nhạt hay đậm so với món chuẩn.
+  - Có hoàn tác. Tải hoặc nạp kịch bản đã làm dạng .json.
+  - Dọn ra bát: chọn nền (múc từ nồi nào), thứ bày lên mặt bát, thứ rắc kèm, số bát (để trống thì tự tính theo bát chuẩn).
 
-## Cấu trúc
+Kết quả gồm điểm, hạng và 4 mặt (Thành phần 30%, Vị 35%, Kết cấu và độ chín 25%, Hương 10%). Có bảng "Vì sao mất điểm" xếp từ điểm mất nhiều nhất, chi phí mỗi bát, giá thị trường, khách, lợi nhuận và bảng thử giá. Tải kết quả được dạng .xlsx. Lịch sử nấu thử lưu trong trình duyệt.
 
-```
-index.html       giao diện
-style.css
-app.js           gắn sự kiện giao diện
-logic.js         bộ tính (hàm thuần, không đụng giao diện)
-parse.js         đọc file Excel thành dữ liệu
-vendor/xlsx-0.18.5.mjs   thư viện SheetJS (để sẵn, không cần mạng)
-data/cong-thuc-mac-dinh.xlsx   file công thức mặc định
-.nojekyll
-```
+Cuối trang có **Bộ kiểm thử nấu lệch công thức**: chạy 81 kịch bản lệch với file đang nạp để xem điểm thay đổi ra sao sau khi chỉnh tham số trong Excel.
+
+## Dữ liệu
+
+Trang đọc file Excel `data/cong-thuc-mac-dinh.xlsx`, hoặc file bạn chọn có cùng cấu trúc. Mô hình v6 dùng thêm các sheet:
+
+- **Nhóm nấu**: cách từng loại nguyên liệu chín, tiết vị, thấm, xém, mức chịu quá chín, thao tác sơ chế được phép.
+- **Cách sơ chế**: hệ số thời gian chín, thấm, thoát mùi của từng cách cắt.
+- **Kịch bản chuẩn**: cách nấu mẫu của từng món. Bát chuẩn để so sánh được sinh ra từ kịch bản này.
+- **Tham số mô phỏng**: hằng số vật lý và chấm điểm (cột Khóa do chương trình đọc).
+- **Danh mục NL**: thêm cột Nhóm nấu.
 
 ## Chạy trên máy
 
-Trang dùng ES module và tải file Excel mặc định, nên phải mở qua máy chủ web. Mở đúp file `index.html` sẽ không chạy.
+Phải mở qua máy chủ web, không mở trực tiếp file `index.html`:
 
-- **WAMP:** chép cả thư mục vào `C:\wamp64\www\bep-thu`, rồi mở `http://localhost/bep-thu/`.
-- **Python:** trong thư mục này chạy `python -m http.server 8000`, rồi mở `http://localhost:8000`.
-- **Node:** `npx serve .`
+```
+python -m http.server 8000
+```
+
+Sau đó mở http://localhost:8000. Trên WAMP: chép cả thư mục vào `www` rồi mở qua `http://localhost/<tên-thư-mục>/`.
 
 ## Đưa lên GitHub Pages
 
-1. Tạo repository mới và đẩy toàn bộ thư mục này lên nhánh `main` (giữ file `.nojekyll`).
-2. Vào Settings → Pages → Source: **Deploy from a branch**, chọn `main` / `(root)`, bấm Save.
-3. Sau 1-2 phút, trang có ở `https://<tên-tài-khoản>.github.io/<tên-repo>/`.
-4. Muốn đổi bộ công thức mặc định: thay file `data/cong-thuc-mac-dinh.xlsx` (giữ nguyên tên). Khi sửa `app.js` hoặc `style.css`, tăng số `?v=` trong `index.html` để trình duyệt không dùng bản cũ.
+1. Tạo repository, đưa toàn bộ thư mục lên nhánh `main`, gồm cả file `.nojekyll`.
+2. Vào Settings → Pages → Source = **Deploy from a branch** → `main` / `(root)`.
+3. Mỗi lần cập nhật, đổi số `?v=` ở `index.html` để trình duyệt không dùng bản cũ.
 
-## Lưu ý về file Excel tự nạp
+Thư viện đọc Excel (SheetJS 0.18.5) nằm sẵn trong `vendor/`, không cần mạng ngoài, nên chạy được cả ở mạng nội bộ.
 
-- Giữ nguyên tên sheet và thứ tự cột như file mặc định. Trang đọc giá trị đã tính sẵn trong file.
-- Sửa trong Excel thì nhớ lưu lại để Excel tính lại công thức trước khi nạp.
-- Các tham số ở sheet Tham số được tìm theo đúng chữ ở cột A. Đổi chữ ở cột A thì trang sẽ báo thiếu dòng.
+## Cấu trúc mã
+
+| File | Vai trò |
+|---|---|
+| `sim.js` | Trình mô phỏng bếp: trạng thái nguyên liệu, nồi, các thao tác, vật lý theo từng phút |
+| `judge.js` | So bát với bát chuẩn, điểm 4 mặt, trần, chặn món, kinh doanh |
+| `parse.js` | Đọc các sheet dữ liệu món, nguyên liệu, tham số |
+| `simcfg.js`, `cfgload.js` | Đọc các sheet v6 thành cấu hình mô phỏng |
+| `cases.js` | Bộ kiểm thử nấu lệch |
+| `app.js` | Giao diện |

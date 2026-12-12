@@ -1,13 +1,15 @@
-// UI wiring. All calculations live in logic.js (pure functions).
+// UI wiring for the v6 kitchen. All cooking physics live in sim.js, all judging in judge.js.
 import * as XLSX from "./vendor/xlsx-0.18.5.mjs";
 import { parseWorkbook, TAGS } from "./parse.js";
-import { simulate, defaultLines, roleOptions, compatOf, dishRoles, freshness, lotFreshness, dataChecks } from "./logic.js";
+import { readSimWorkbook } from "./simcfg.js";
+import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, FIRE_VN, PHYS } from "./sim.js";
+import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js";
+import { runCases } from "./cases.js";
 
 const $ = (s) => document.querySelector(s);
-const fmt = (x, d = 0) => (x === null || x === undefined || x === "" || Number.isNaN(x) ? "–" : Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d, minimumFractionDigits: 0 }));
+const fmt = (x, d = 0) => (x === null || x === undefined || x === "" || Number.isNaN(x) ? "–" : Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d }));
 const money = (x) => (x === null || x === undefined ? "–" : fmt(Math.round(x)));
-const pct = (x) => (x === null || x === undefined ? "–" : fmt(x * 100, 1) + "%");
-let uid = 1;
+const pct = (x) => (x === null || x === undefined ? "–" : fmt(x * 100) + "%");
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -26,409 +28,575 @@ function el(tag, attrs = {}, ...kids) {
 const table = (heads, rows, numCols = []) => el("div", { class: "tbl-wrap" }, el("table", {},
   el("thead", {}, el("tr", {}, heads.map((h, i) => el("th", { class: numCols.includes(i) ? "n" : "", text: h })))),
   el("tbody", {}, rows)));
+const td = (v, cls) => el("td", { class: cls || "" }, v);
 const gradeClass = (g) => ({ "Hoàn hảo": "g-S", S: "g-S", A: "g-A", B: "g-B", C: "g-C", D: "g-D", F: "g-F" }[g] || "g-bad");
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
+};
+const HIST_KEY = "qad6-history";
+
+const state = {
+  data: null, cfg: null, dishId: null, mode: "std", refs: {},
+  std: { portions: 10, script: [], skip: new Set() },
+  free: { actions: [], k: null },
+  ui: { mar: {}, taste: {}, spr: [], tops: new Set(), base: "" },
+  last: null,
 };
 
-const state = { data: null, dishId: null, portions: 10, lines: [], proc: {}, today: 0, result: null, cp: {}, tab: "tong" };
+// ---------------------------------------------------------------- helpers on data
+const dish = () => state.data.dishes.find((d) => d.id === state.dishId);
+const refOf = (d = state.dishId) => (state.refs[d] ||= buildRef(state.data, state.cfg, d));
+const unitOf = (ing) => (state.data.dm[ing]?.liquid ? "ml" : "g");
+const clsOf = (ing) => state.cfg.classes[state.cfg.classOf[ing] || "Gia vị"] || state.cfg.classes["Gia vị"];
+const refBowls = (d = state.dishId) => { const s = state.cfg.scripts[d].find((a) => a[0] === "serve"); return s ? s[4] : 10; };
+
+function aliasNames(script) {
+  const m = {};
+  for (const a of script) if (a[0] === "take" && a[1]) m[a[1]] = a[2];
+  return m;
+}
+function describe(a, names = {}) {
+  const nm = (id) => (names[id] ? `${names[id]}` : id);
+  const u = (ing) => unitOf(ing);
+  switch (a[0]) {
+    case "take": return `Lấy ${a[2]}`;
+    case "prep": return `Sơ chế ${nm(a[1])}: ${a[2]}${a[3] ? ` ${a[3]} phút` : ""}`;
+    case "marinate": return `Ướp ${nm(a[1])}`;
+    case "vessel": return `Đặt ${a[2]} (${a[1]})`;
+    case "water": return `Đổ nước vào ${a[1]}`;
+    case "add": return `Cho ${nm(a[2])} vào ${a[1]}`;
+    case "season": return `Nêm ${a[2]} (${u(a[2])}) vào ${a[1]}`;
+    case "fire": return `${a[1]}: chỉnh lửa`;
+    case "lid": return `${a[1]}: nắp`;
+    case "cook": return "Đun / chờ";
+    case "remove": return `Vớt ${nm(a[2])} ra khỏi ${a[1]}`;
+    case "empty": return `Đổ bỏ nước và cái trong ${a[1]}`;
+    case "discard": return `Bỏ ${nm(a[1])}`;
+    case "serve": return `Dọn ra bát: nền ${nm(a[1])}${a[2]?.length ? ", bày " + a[2].map(nm).join(", ") : ""}`;
+    default: return a[0];
+  }
+}
 
 // ---------------------------------------------------------------- loading
 async function loadBuffer(buf, name) {
   const wb = XLSX.read(buf, { type: "array" });
   const data = parseWorkbook(XLSX, wb, name);
+  const cfg = readSimWorkbook(XLSX, wb);
   if (!data.dishes.length) throw new Error("File không có món nào ở sheet Món ăn.");
-  state.data = data; state.today = data.today; state.dishId = null; state.result = null;
-  $("#today").value = data.today;
-  $("#data-status").className = "muted";
-  $("#data-status").textContent = `Đã nạp: ${name} · ${data.dishes.length} món · ${Object.keys(data.dm).length} nguyên liệu · ${data.recipe.length} dòng công thức · ${data.lots.length} lô trong kho.`;
-  renderChecks(); renderDishes();
-  ["#sec-prep", "#sec-proc", "#sec-sell", "#sec-result"].forEach((s) => ($(s).hidden = true));
-  $("#sec-dish").hidden = false;
+  Object.assign(state, { data, cfg, dishId: null, refs: {}, last: null });
+  const checks = dataChecks(data, cfg);
+  const st = $("#data-status");
+  st.className = "muted";
+  st.textContent = `Đã nạp: ${name} · ${data.dishes.length} món · ${Object.keys(data.dm).length} nguyên liệu · ${Object.keys(cfg.classes).length} nhóm nấu · kịch bản chuẩn cho ${Object.keys(cfg.scripts).length} món.`;
+  const ul = $("#check-list"); ul.replaceChildren(...checks.map((c) => el("li", { class: c.ok ? "good" : "bad", text: c.text }))); ul.hidden = false;
+  fillDatalists();
+  renderDishes();
+  ["#sec-std", "#sec-free", "#sec-result"].forEach((s) => ($(s).hidden = true));
+  $("#sec-dish").hidden = false; $("#modes").hidden = true; $("#sec-tests").hidden = false;
+  renderHistory();
 }
 async function loadDefault() {
-  $("#data-status").textContent = "Đang nạp file mặc định...";
+  $("#data-status").className = "muted"; $("#data-status").textContent = "Đang nạp file mặc định...";
   try {
     const res = await fetch("./data/cong-thuc-mac-dinh.xlsx");
-    if (!res.ok) throw new Error("Không tải được file mặc định (" + res.status + "). Hãy mở trang qua máy chủ web, không mở trực tiếp file.");
+    if (!res.ok) throw new Error(`Không tải được file mặc định (${res.status}). Hãy mở trang qua máy chủ web, không mở trực tiếp file.`);
     await loadBuffer(await res.arrayBuffer(), "cong-thuc-mac-dinh.xlsx");
   } catch (e) { showLoadError(e); }
 }
-function showLoadError(e) {
-  $("#data-status").className = "err";
-  $("#data-status").textContent = "Lỗi nạp công thức: " + e.message;
-}
-$("#file").addEventListener("change", async (ev) => {
-  const f = ev.target.files[0]; if (!f) return;
-  $("#data-status").textContent = "Đang đọc " + f.name + "...";
-  try { await loadBuffer(await f.arrayBuffer(), f.name); } catch (e) { showLoadError(e); }
-  ev.target.value = "";
-});
-$("#btn-default").addEventListener("click", loadDefault);
-$("#today").addEventListener("change", () => { state.today = Number($("#today").value) || 0; if (state.dishId) { renderPrep(); state.result && cook(); } });
+function showLoadError(e) { $("#data-status").className = "err"; $("#data-status").textContent = "Lỗi nạp công thức: " + e.message; console.error(e); }
 
-function renderChecks() {
-  const list = $("#check-list"); list.replaceChildren();
-  const cs = dataChecks(state.data);
-  const errs = cs.filter((c) => c.count > 0).length;
-  cs.forEach((c) => list.append(el("li", { class: c.count ? "bad" : "good" }, `${c.name}: ${c.count ? c.count + " lỗi" : "OK"}`, c.count ? el("div", { class: "desc", text: c.items.join("; ") }) : null)));
-  $("#checks").hidden = false;
-  $("#checks").querySelector("summary").textContent = errs ? `Kiểm tra dữ liệu: ${errs} mục cần xem` : "Kiểm tra dữ liệu: tất cả OK";
-}
-
-// ---------------------------------------------------------------- dishes
-function renderDishes() {
-  const g = $("#dish-grid"); g.replaceChildren();
-  for (const d of state.data.dishes) {
-    g.append(el("button", { class: "dish" + (d.id === state.dishId ? " on" : ""), on: { click: () => selectDish(d.id) } },
-      el("b", { text: d.name }), el("small", { text: `${d.id} · ${d.group}` }), el("small", { text: d.prep }),
-      el("small", { text: `Giá thị trường ${money(d.market)} · khách quen ${money(d.ref)}` })));
+function dataChecks(data, cfg) {
+  const out = [];
+  const noScript = data.dishes.filter((d) => !cfg.scripts[d.id]).map((d) => d.id);
+  out.push({ ok: !noScript.length, text: noScript.length ? `Món chưa có kịch bản chuẩn: ${noScript.join(", ")}` : "Mọi món có kịch bản chuẩn." });
+  const miss = new Set();
+  for (const s of Object.values(cfg.scripts)) for (const a of s) {
+    if (a[0] === "take" || a[0] === "season") if (!data.dm[a[2]]) miss.add(a[2]);
+    if (a[0] === "marinate") for (const [i] of a[2]) if (!data.dm[i]) miss.add(i);
   }
+  out.push({ ok: !miss.size, text: miss.size ? `Kịch bản dùng nguyên liệu không có trong Danh mục NL: ${[...miss].join(", ")}` : "Nguyên liệu trong kịch bản đều có trong Danh mục NL." });
+  const bad = [];
+  for (const d of data.dishes) if (cfg.scripts[d.id]) { try { const r = refOf(d.id); if (!r.bowls) bad.push(d.id); } catch (e) { bad.push(`${d.id} (${e.message})`); } }
+  out.push({ ok: !bad.length, text: bad.length ? `Kịch bản chuẩn chạy lỗi: ${bad.join("; ")}` : "Kịch bản chuẩn của mọi món chạy được." });
+  return out;
+}
+function fillDatalists() {
+  const all = Object.keys(state.data.dm).sort((a, b) => a.localeCompare(b, "vi"));
+  $("#dl-all").replaceChildren(...all.map((n) => el("option", { value: n })));
+  $("#dl-season").replaceChildren(...all.map((n) => el("option", { value: n })));
+}
+
+// ---------------------------------------------------------------- dish & mode
+function renderDishes() {
+  const g = $("#dish-grid");
+  g.replaceChildren(...state.data.dishes.map((d) => el("button", {
+    class: "dish" + (d.id === state.dishId ? " on" : ""),
+    on: { click: () => selectDish(d.id) },
+  }, el("b", { text: `${d.id} · ${d.name}` }), el("small", { text: `${d.group || ""}${d.method ? " · " + d.method : ""}` }),
+  el("small", { text: `Giá thị trường ${money(d.market)} · Độ khó ${d.difficulty || "–"}` }))));
 }
 function selectDish(id) {
-  state.dishId = id; state.result = null; state.cp = {}; state.proc = {};
+  if (!state.cfg.scripts[id]) { alert("Món này chưa có kịch bản chuẩn trong file (sheet Kịch bản chuẩn)."); return; }
+  try { refOf(id); } catch (e) { alert("Kịch bản chuẩn của món chạy lỗi: " + e.message); return; }
+  state.dishId = id; renderDishes();
+  $("#modes").hidden = false;
+  state.std.portions = refBowls(id); resetStd();
+  resetFree();
+  setMode(state.mode);
+}
+function setMode(m) {
+  state.mode = m;
+  document.querySelectorAll(".mode").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  $("#sec-std").hidden = m !== "std"; $("#sec-free").hidden = m !== "free";
+  if (m === "std") renderStd(); else renderFree();
+}
+
+// ---------------------------------------------------------------- standard recipe mode
+function resetStd() {
+  const f = state.std.portions / refBowls();
+  state.std.script = scaleScript(state.cfg.scripts[state.dishId], f).map((a) => JSON.parse(JSON.stringify(a)));
+  state.std.skip = new Set();
+}
+function numIn(val, onset, opt = {}) {
+  return el("input", { type: "number", class: "num-in in", value: val, min: opt.min ?? 0, step: opt.step ?? "any",
+    on: { change: (e) => { const v = Number(e.target.value); if (!Number.isFinite(v) || v < (opt.min ?? 0)) { e.target.value = val; return; } onset(v); } } });
+}
+function fireSel(val, onset) {
+  return el("select", { class: "in", on: { change: (e) => onset(Number(e.target.value)) } },
+    FIRE_VN.map((n, i) => el("option", { value: i, text: n, selected: i === Number(val) })));
+}
+function stdEditors(a) {
+  const u = (ing) => unitOf(ing);
+  const sp = (x) => el("span", { class: "desc", text: x });
+  switch (a[0]) {
+    case "take": return [numIn(a[3], (v) => (a[3] = v), { min: 0.1 }), sp(` ${u(a[2])}`)];
+    case "season": return [numIn(a[3], (v) => (a[3] = v)), sp(` ${u(a[2])}`)];
+    case "water": return [numIn(a[2], (v) => (a[2] = v)), sp(" ml")];
+    case "prep": return a[3] !== undefined ? [numIn(a[3], (v) => (a[3] = v)), sp(" phút")] : [];
+    case "marinate": return [numIn(a[3], (v) => (a[3] = v)), sp(" phút với "), ...a[2].flatMap((x) => [sp(` ${x[0]} `), numIn(x[1], (v) => (x[1] = v)), sp(u(x[0]))])];
+    case "fire": return [fireSel(a[2], (v) => (a[2] = v))];
+    case "lid": return [el("select", { class: "in", on: { change: (e) => (a[2] = Number(e.target.value)) } },
+      el("option", { value: 1, text: "Đậy nắp", selected: a[2] === 1 }), el("option", { value: 0, text: "Mở nắp", selected: a[2] !== 1 }))];
+    case "cook": return [numIn(a[1], (v) => (a[1] = v), { min: 0 }), sp(" phút")];
+    case "serve": return [numIn(a[4], (v) => (a[4] = Math.max(1, Math.round(v))), { min: 1, step: 1 }), sp(" bát"),
+      ...(a[3] || []).flatMap((x) => [sp(` · ${x[0]} `), numIn(x[1], (v) => (x[1] = v)), sp(u(x[0]))])];
+    default: return [];
+  }
+}
+function renderStd() {
   const d = dish();
-  state.portions = d.batch || 10;
-  $("#portions").value = state.portions;
-  fillStandard();
-  $("#prep-title").textContent = d.name;
-  $("#dish-desc").textContent = [d.desc, d.audience && "Khách: " + d.audience].filter(Boolean).join(" · ");
-  $("#target").value = ""; $("#price").value = ""; $("#traffic").value = state.data.P.traffic;
-  ["#sec-prep", "#sec-proc", "#sec-sell"].forEach((s) => ($(s).hidden = false));
-  $("#sec-result").hidden = true;
-  renderDishes(); renderPrep(); renderProc();
-  $("#sec-prep").scrollIntoView({ behavior: "smooth", block: "start" });
-}
-const dish = () => state.data.dishes.find((d) => d.id === state.dishId);
-function fillStandard() {
-  state.lines = defaultLines(state.data, state.dishId, state.portions).map((l) => ({ id: uid++, ing: l.ing, qty: l.qty, step: "", src: "new", mode: "Tủ lạnh", days: 1, hours: 1 }));
-}
-$("#btn-fill").addEventListener("click", () => {
-  state.portions = Math.max(1, Number($("#portions").value) || 1);
-  fillStandard(); state.cp = {}; renderPrep(); renderProc();
-});
-$("#btn-clear").addEventListener("click", () => {
-  if (!confirm("Xóa toàn bộ nguyên liệu đã chọn?")) return;
-  state.lines = []; state.cp = {}; renderPrep(); renderProc();
-});
-
-// ---------------------------------------------------------------- freshness of a line
-function lineFresh(l) {
-  const data = state.data;
-  if (l.src === "new") return { value: 100, status: "Tươi", text: "Mới mua" };
-  if (l.src === "manual") {
-    const f = freshness(data, l.ing, { mode: l.mode, days: Number(l.days) || 0, hoursOut: Number(l.hours) || 0 });
-    return { ...f, text: `Tự nhập: ${l.days} ngày ${l.mode.toLowerCase()}` };
-  }
-  const lot = data.lots.find((x) => x.id === l.src);
-  if (!lot) return { value: 100, status: "Tươi", text: "Mới mua" };
-  const f = lotFreshness(data, lot, state.today);
-  return { ...f, text: `Lô ${lot.id}` };
-}
-const unitOf = (ing) => {
-  const r = state.data.recipe.find((x) => x.dish === state.dishId && x.ing === ing);
-  if (r) return r.unit;
-  return state.data.dm[ing]?.liq ? "ml" : "g";
-};
-
-// ---------------------------------------------------------------- ingredient tables
-function stepSelect(l) {
-  const steps = state.data.steps[state.dishId] || [];
-  const std = state.data.recipe.find((x) => x.dish === state.dishId && x.ing === l.ing);
-  const s = el("select", { class: "in", on: { change: (e) => { l.step = e.target.value; onChange(); } } },
-    el("option", { value: "", text: std ? `Theo công thức (bước ${std.step})` : "Mặc định (bước cuối)" }),
-    steps.map((st) => el("option", { value: String(st.k), text: `Bước ${st.k}: ${st.name}` })));
-  s.value = l.step ? String(l.step) : "";
-  return s;
-}
-function freshCell(l) {
-  const lots = state.data.lots.filter((x) => x.ing === l.ing);
-  const s = el("select", { class: "in", on: { change: (e) => { l.src = e.target.value; renderPrep(); onChange(); } } },
-    el("option", { value: "new", text: "Mới mua" }),
-    lots.map((lot) => { const f = lotFreshness(state.data, lot, state.today); return el("option", { value: lot.id, text: `${lot.id}: ${Math.max(0, state.today - lot.dayIn)} ngày ${lot.mode.toLowerCase()} · ${fmt(f.value, 1)} ${f.status}` }); }),
-    el("option", { value: "manual", text: "Tự nhập thời gian bảo quản" }));
-  s.value = l.src;
-  const f = lineFresh(l);
-  const box = el("div", {}, s);
-  if (l.src === "manual") {
-    box.append(el("div", { class: "fresh-box" },
-      el("input", { type: "number", min: 0, step: 0.5, value: l.days, title: "Số ngày", on: { change: (e) => { l.days = e.target.value; renderPrep(); onChange(); } } }), "ngày",
-      el("select", { on: { change: (e) => { l.mode = e.target.value; renderPrep(); onChange(); } } }, ["Thường", "Tủ lạnh", "Đông lạnh"].map((m) => el("option", { value: m, text: m, selected: m === l.mode }))),
-      el("input", { type: "number", min: 0, step: 1, value: l.hours, title: "Giờ để ngoài trước khi cất", on: { change: (e) => { l.hours = e.target.value; renderPrep(); onChange(); } } }), "giờ ngoài"));
-  }
-  const cls = f.status === "Tươi" ? "g-S" : f.status === "Giảm tươi" ? "g-A" : f.status === "Kém tươi" ? "g-B" : "g-bad";
-  box.append(el("div", {}, el("span", { class: "badge " + cls, text: `${fmt(f.value, 1)} · ${f.status}` })));
-  return box;
-}
-function qtyInput(l) {
-  return el("input", { type: "number", class: "in num-in", min: 0, step: "any", value: l.qty, on: { change: (e) => { l.qty = Number(e.target.value) || 0; onChange(); } } });
-}
-function delBtn(l) {
-  return el("button", { class: "btn icon", title: "Bỏ dòng này", text: "✕", on: { click: () => { state.lines = state.lines.filter((x) => x !== l); renderPrep(); onChange(); } } });
-}
-function lineRole(l) { const c = compatOf(state.data, state.dishId, l.ing); return c && c.role !== "(thêm vào)" ? c.role : null; }
-
-function renderPrep() {
-  const data = state.data, roles = dishRoles(data, state.dishId);
-  const rows = [];
-  for (const ro of roles) {
-    const opts = roleOptions(data, state.dishId, ro.role);
-    const mine = state.lines.filter((l) => lineRole(l) === ro.role);
-    const add = el("button", { class: "btn ghost small", text: "+ Thêm", title: "Thêm nguyên liệu cho vai trò này", on: { click: () => {
-      const used = new Set(mine.map((l) => l.ing));
-      const o = opts.find((x) => !used.has(x.ing)) || opts[0];
-      if (o) { state.lines.push({ id: uid++, ing: o.ing, qty: 0, step: "", src: "new", mode: "Tủ lạnh", days: 1, hours: 1 }); renderPrep(); }
-    } } });
-    rows.push(el("tr", { class: "grp" }, el("td", { colSpan: 6 }, el("div", { class: "role-head" }, el("b", { text: ro.role }),
-      el("span", { class: "badge " + (ro.type === "Cốt lõi" ? "req" : ro.type === "Tùy chọn" ? "opt" : ""), text: ro.type === "Cốt lõi" ? "Bắt buộc" : ro.type }),
-      el("span", { class: "badge", text: ro.func }), el("span", { class: "badge", text: "Quan trọng " + ro.imp }),
-      el("span", { class: "badge", text: `Chuẩn ${fmt(ro.std, 2)} ${ro.unit}/phần` + (ro.min ? ` · tối thiểu ${fmt(ro.min)}` : "") }),
-      el("span", { class: "badge", text: ro.chia === "Phần" ? "Chia từng phần" : "Nấu chung cả nồi" }),
-      ro.carrier ? el("span", { class: "badge req", text: "Nền nồi" }) : null, add))));
-    if (!mine.length) rows.push(el("tr", {}, el("td", { colSpan: 6, class: "muted", text: ro.type === "Tùy chọn" ? "Không dùng (tùy chọn)." : "Chưa có nguyên liệu: vai trò này sẽ bị tính là thiếu." })));
-    for (const l of mine) {
-      const c = compatOf(data, state.dishId, l.ing);
-      const sel = el("select", { class: "in", on: { change: (e) => { l.ing = e.target.value; l.src = "new"; renderPrep(); onChange(); } } },
-        opts.map((o) => el("option", { value: o.ing, text: `${o.ing} (${o.score === 10 ? "chuẩn" : "thay thế " + o.score + "/10"})` })));
-      sel.value = l.ing;
-      const cost = (Number(l.qty) || 0) * (data.dm[l.ing]?.priceG || 0);
-      rows.push(el("tr", {}, el("td", {}, sel, c && c.conv !== 1 ? el("div", { class: "desc", text: `Quy đổi: 1 ${unitOf(l.ing)} = ${c.conv} đơn vị chuẩn` }) : null),
-        el("td", { class: "nowrap" }, qtyInput(l), " ", unitOf(l.ing)), el("td", {}, stepSelect(l)), el("td", {}, freshCell(l)), el("td", { class: "n", text: money(cost) }), el("td", {}, delBtn(l))));
-    }
-  }
-  $("#role-tables").replaceChildren(table(["Nguyên liệu", "Lượng", "Cho vào ở bước", "Nguồn và độ tươi", "Chi phí", ""], rows, [4]));
-  // extras
-  const extras = state.lines.filter((l) => !lineRole(l));
-  const xrows = extras.map((l) => {
-    const c = compatOf(data, state.dishId, l.ing);
-    const inp = el("input", { class: "in", list: "ing-list", value: l.ing, placeholder: "Gõ tên nguyên liệu", on: { change: (e) => { l.ing = e.target.value.trim(); l.src = "new"; renderPrep(); onChange(); } } });
-    const known = !!data.dm[l.ing];
-    const info = !l.ing ? "" : !known ? "Không có trong danh mục" : c ? `Điểm tương thích ${c.score > 0 ? "+" : ""}${c.score} · liều tham chiếu ${fmt(c.ref, 2)} ${unitOf(l.ing)}/phần` : `Không có trong bảng: điểm ${data.P.DEFC}, liều ${data.P.DEFR}/phần`;
-    const cost = (Number(l.qty) || 0) * (data.dm[l.ing]?.priceG || 0);
-    return el("tr", {}, el("td", {}, inp, el("div", { class: "desc " + (known ? "" : "bad"), text: info })), el("td", {}, qtyInput(l), " ", l.ing ? unitOf(l.ing) : ""),
-      el("td", {}, stepSelect(l)), el("td", {}, known ? freshCell(l) : ""), el("td", { class: "n", text: money(cost) }), el("td", {}, delBtn(l)));
+  $("#std-title").textContent = `${d.id} ${d.name}`;
+  $("#std-portions").value = state.std.portions;
+  const names = aliasNames(state.std.script);
+  let t = 0;
+  const rows = state.std.script.map((a, i) => {
+    const off = state.std.skip.has(i);
+    const r = el("tr", { class: off ? "muted" : "" },
+      td(el("input", { type: "checkbox", checked: !off, on: { change: (e) => { e.target.checked ? state.std.skip.delete(i) : state.std.skip.add(i); renderStd(); } } })),
+      td(String(i + 1), "n"), td(off ? "" : `${fmt(t, 1)}′`, "n nowrap"), td(describe(a, names)), td(el("span", { class: "inline" }, stdEditors(a))));
+    if (!off && a[0] === "cook") t += Number(a[1]);
+    return r;
   });
-  $("#extra-table").replaceChildren(table(["Nguyên liệu", "Lượng", "Cho vào ở bước", "Nguồn và độ tươi", "Chi phí", ""],
-    xrows.length ? xrows : [el("tr", {}, el("td", { colSpan: 6, class: "muted", text: "Chưa thêm gì." }))], [4]));
-  const dl = $("#ing-list");
-  if (!dl.childElementCount) Object.keys(data.dm).sort((a, b) => a.localeCompare(b, "vi")).forEach((n) => dl.append(el("option", { value: n })));
+  $("#std-steps").replaceChildren(table(["", "#", "Phút", "Thao tác", "Lượng, lửa, thời gian"], rows, [1, 2]));
+  $("#std-err").textContent = "";
 }
-$("#btn-add-extra").addEventListener("click", () => { state.lines.push({ id: uid++, ing: "", qty: 0, step: "", src: "new", mode: "Tủ lạnh", days: 1, hours: 1 }); renderPrep(); });
+function cookStd() {
+  $("#std-err").textContent = "";
+  const script = state.std.script.filter((_, i) => !state.std.skip.has(i));
+  const sv = script.find((a) => a[0] === "serve");
+  if (!sv) { $("#std-err").textContent = "Cần giữ bước Dọn ra bát."; return; }
+  let k;
+  try { k = runScript(state.data, state.cfg, script, { roleOf: roleMapper(state.data, state.dishId) }); }
+  catch (e) { $("#std-err").textContent = "Không nấu được: " + e.message; return; }
+  finish(k, k.served, "Công thức chuẩn", script);
+}
+function stdToFree() {
+  const script = state.std.script.filter((_, i) => !state.std.skip.has(i));
+  const sv = script.find((a) => a[0] === "serve");
+  state.free.actions = script.filter((a) => a[0] !== "serve").map((a) => JSON.parse(JSON.stringify(a)));
+  try { state.free.k = replay(state.free.actions); } catch (e) { alert("Không mở được: " + e.message); return; }
+  if (sv) { state.ui.base = sv[1]; state.ui.tops = new Set(sv[2]); state.ui.spr = (sv[3] || []).map((x) => [...x]); $("#sv-bowls").value = sv[4]; }
+  setMode("free");
+}
 
-// ---------------------------------------------------------------- process
-const WET = new Set(["Chín", "Chiết xuất", "Cô đặc"]);
-function firePresets(s) {
-  const tol = s.tolT || 5;
-  const cap = (t) => (WET.has(s.type) && s.temp <= 100 ? Math.min(100, t) : t);
-  return [["std", "Đúng chuẩn", s.temp], ["low", "Nhỏ hơn", s.temp - 2 * tol], ["vlow", "Rất nhỏ", s.temp - 4 * tol],
-    ["high", "Lớn hơn", cap(s.temp + 2 * tol)], ["vhigh", "Rất lớn", cap(s.temp + 4 * tol)], ["custom", "Tự nhập", null]];
+// ---------------------------------------------------------------- free kitchen mode
+function replay(actions) {
+  const k = newKitchen(state.data, state.cfg);
+  k.roleOf = roleMapper(state.data, state.dishId);
+  actions.forEach((a, i) => { try { act(k, a); } catch (e) { throw new Error(`Bước ${i + 1}: ${e.message}`); } });
+  return k;
 }
-let procRefs = { ings: {}, cps: {} };
-function ingsAtStep(k) {
-  const data = state.data, steps = data.steps[state.dishId] || [];
-  return state.lines.filter((l) => l.ing && Number(l.qty) > 0 && Number(l.step || (data.recipe.find((x) => x.dish === state.dishId && x.ing === l.ing)?.step) || steps.at(-1)?.k) === k)
-    .map((l) => `${l.ing} ${fmt(l.qty, 1)} ${unitOf(l.ing)}`).join(", ") || "–";
+function resetFree() {
+  state.free.actions = []; state.free.k = replay([]);
+  state.ui = { mar: {}, taste: {}, spr: [], tops: new Set(), base: "" };
+  $("#sv-bowls").value = "";
 }
-function showCp(j) {
-  const ref = procRefs.cps[j]; if (!ref) return;
-  const res = state.cp[j], c = ref.c;
-  ref.resBox.replaceChildren();
-  if (res) {
-    ref.resBox.append(el("span", { class: res.rEnd > res.hi || res.rEnd < res.lo ? "bad" : "good", text: res.verdict }),
-      ` · tỉ lệ ${c.tag.toLowerCase()} lúc nếm ${fmt(res.rNow, 2)}, khi xong ${fmt(res.rEnd, 2)} (khoảng ${fmt(res.lo, 2)}-${fmt(res.hi, 2)}) · ${res.hint} · ${res.fixable}`,
-      res.guide ? el("div", { class: "desc", text: "Hướng dẫn công thức: " + res.guide }) : null);
+function doAct(a) {
+  const err = $("#free-err"); err.textContent = "";
+  const k2 = cloneKitchen(state.free.k); k2.roleOf = state.free.k.roleOf;
+  try { act(k2, a); } catch (e) { err.textContent = e.message; return false; }
+  state.free.k = k2; state.free.actions.push(a);
+  renderFree(); return true;
+}
+function undo() {
+  if (!state.free.actions.length) return;
+  state.free.actions.pop(); state.free.k = replay(state.free.actions); $("#free-err").textContent = ""; renderFree();
+}
+const itemLabel = (it) => `${it.ing}${/#\d+$/.test(it.id) ? "" : ` (${it.id})`}`;
+const boardItems = () => Object.values(state.free.k.items).filter((it) => it.loc === "board");
+
+function renderFree() {
+  const d = dish(), k = state.free.k;
+  $("#free-title").textContent = `${d.id} ${d.name}`;
+  $("#clock").textContent = fmt(k.t, 1);
+  // dish ingredients (names only: the cook decides amounts and order)
+  const ings = new Set();
+  for (const a of state.cfg.scripts[state.dishId]) {
+    if (a[0] === "take" || a[0] === "season") ings.add(a[2]);
+    if (a[0] === "marinate") a[2].forEach(([i]) => ings.add(i));
+    if (a[0] === "serve") (a[3] || []).forEach(([i]) => ings.add(i));
   }
-  ref.fixBtn.disabled = !(res && (res.rEnd < res.lo ? res.addQty > 0 && res.fixIng : res.rEnd > res.hi));
+  $("#dish-ings").replaceChildren(...[...ings].map((n) => el("button", { class: "chip", text: n, on: { click: () => { $("#buy-ing").value = n; buyInfo(); $("#buy-qty").focus(); } } })));
+  renderBoard(); renderStove(); renderLog(); renderServe();
 }
-function refreshProcInfo() {
-  for (const [k, td] of Object.entries(procRefs.ings)) td.textContent = ingsAtStep(Number(k));
-  for (const j of Object.keys(procRefs.cps)) showCp(j);
+function buyInfo() {
+  const n = $("#buy-ing").value.trim(), dm = state.data.dm[n], info = $("#buy-info");
+  if (!dm) { info.textContent = n ? "Không có nguyên liệu này trong danh mục." : ""; return; }
+  const c = clsOf(n);
+  info.textContent = `${c.name} · đơn vị ${unitOf(n)} · giá ${money(dm.priceG * 1000)} mỗi ${unitOf(n) === "ml" ? "lít" : "kg"}` +
+    (c.kind !== "item" ? " · là gia vị/chất lỏng: nêm thẳng vào nồi, dùng để ướp hoặc rắc khi dọn." : "");
 }
-function renderProc() {
-  const data = state.data, steps = data.steps[state.dishId] || [], cps = data.tastes[state.dishId] || [];
-  const rows = [];
-  procRefs = { ings: {}, cps: {} };
-  for (const s of steps) {
-    const p = (state.proc[s.k] ||= { temp: "", time: "", fire: "std" });
-    let fireCell = el("span", { class: "muted", text: "Không dùng lửa" }), tempCell = el("span", { class: "muted", text: "–" });
-    if (s.temp !== null) {
-      const presets = firePresets(s);
-      const tempIn = el("input", { type: "number", class: "in num-in", step: 1, value: p.temp === "" ? s.temp : p.temp, on: { change: (e) => {
-        p.temp = e.target.value === "" ? "" : Number(e.target.value); p.fire = "custom"; fireSel.value = "custom"; onChange();
-      } } });
-      const fireSel = el("select", { class: "in", on: { change: (e) => {
-        p.fire = e.target.value; const pr = presets.find((x) => x[0] === p.fire);
-        if (pr && pr[2] !== null) { p.temp = pr[0] === "std" ? "" : pr[2]; tempIn.value = pr[2]; }
-        onChange();
-      } } }, presets.map((x) => el("option", { value: x[0], text: x[2] === null ? x[1] : `${x[1]} (${x[2]}°C)` })));
-      fireSel.value = p.fire || "std";
-      fireCell = fireSel; tempCell = el("span", {}, tempIn, " °C");
-    }
-    const timeIn = el("input", { type: "number", class: "in num-in", min: 0, step: "any", value: p.time === "" ? s.time : p.time, on: { change: (e) => { p.time = e.target.value === "" ? "" : Number(e.target.value); onChange(); } } });
-    rows.push(el("tr", {},
-      el("td", { text: s.k }),
-      el("td", {}, el("b", { text: s.name }), el("div", { class: "desc", text: s.desc }), el("div", { class: "desc", text: `Nếu quá: ${s.over || "-"} · Nếu thiếu: ${s.under || "-"}` })),
-      el("td", {}, s.method, el("div", { class: "desc", text: `${s.type} · ${s.stage}` })),
-      el("td", {}, s.temp !== null ? `${s.temp} ± ${s.tolT} °C` : "–", el("div", { class: "desc", text: `${fmt(s.time, 1)} ± ${fmt(s.tolM, 1)} phút` })),
-      el("td", {}, fireCell), el("td", {}, tempCell), el("td", {}, timeIn, " phút"),
-      (procRefs.ings[s.k] = el("td", { class: "desc", text: ingsAtStep(s.k) }))));
-    cps.forEach((c, j) => {
-      if (c.step !== s.k) return;
-      const resBox = el("div", { class: "cp-res" });
-      const fixBtn = el("button", { class: "btn ghost small", text: "Nêm theo gợi ý", disabled: true, on: { click: () => applyFix(j, c) } });
-      procRefs.cps[j] = { c, resBox, fixBtn };
-      rows.push(el("tr", { class: "cp" }, el("td", { text: "Nếm" }),
-        el("td", { colSpan: 5 }, el("b", { text: `Mốc nếm ${c.time}: ${c.text}` }), el("div", { class: "desc", text: `Mong đợi: ${c.expected}. ${c.note}` }), resBox),
-        el("td", { colSpan: 2 },
-          el("button", { class: "btn small", text: "Nếm thử", on: { click: () => tasteAt(j) } }), " ",
-          fixBtn)));
-    });
+function buy() {
+  const ing = $("#buy-ing").value.trim(), qty = Number($("#buy-qty").value), fresh = Number($("#buy-fresh").value);
+  if (!state.data.dm[ing]) { $("#free-err").textContent = "Chọn nguyên liệu có trong danh mục."; return; }
+  if (!(qty > 0)) { $("#free-err").textContent = "Nhập lượng lớn hơn 0."; return; }
+  if (!(fresh >= 0 && fresh <= 100)) { $("#free-err").textContent = "Độ tươi từ 0 đến 100."; return; }
+  if (doAct(["take", null, ing, qty, fresh])) $("#buy-qty").value = "";
+}
+
+function vesselOptions(exclude) {
+  return Object.values(state.free.k.vessels).filter((v) => v.id !== exclude).map((v) => el("option", { value: v.id, text: v.id }));
+}
+function renderBoard() {
+  const items = boardItems();
+  if (!items.length) { $("#board").replaceChildren(el("p", { class: "desc", text: "Thớt trống. Lấy nguyên liệu ở cột bên trái, hoặc vớt từ nồi ra." })); return; }
+  $("#board").replaceChildren(...items.map((it) => itemCard(it)));
+}
+function itemCard(it) {
+  const k = state.free.k, c = it.cls;
+  const done = itemDone(k, it);
+  const ops = c.ops || [];
+  const opSel = el("select", {}, ops.map((o) => el("option", { value: o, text: o })));
+  const minIn = el("input", { type: "number", class: "num-in", value: 30, min: 1, step: 1, title: "Phút ngâm", hidden: ops[0] !== "Ngâm" });
+  opSel.addEventListener("change", () => (minIn.hidden = opSel.value !== "Ngâm"));
+  const vSel = el("select", {}, vesselOptions());
+  const mar = state.ui.mar[it.id];
+  const st = [`${fmt(itemMass(k, it))} g`, it.cut !== "Nguyên" ? it.cut : "nguyên miếng",
+    c.cookReq > 0 || c.name === "Gạo" ? `chín ${pct(done)}` : "", it.brown > 0.05 ? `xém ${fmt(it.brown, 1)}` : "",
+    it.fresh < 100 ? `tươi ${fmt(it.fresh)}` : "", it.ops.filter((o) => !state.cfg.cuts[o]).join(", ")].filter(Boolean).join(" · ");
+  return el("div", { class: "item" },
+    el("div", { class: "hd" }, el("span", { text: itemLabel(it) }), el("span", { class: "badge", text: c.name })),
+    el("div", { class: "st", text: st }),
+    el("div", { class: "acts" },
+      ops.length ? [opSel, minIn, el("button", { class: "btn small", text: "Làm", on: { click: () => doAct(opSel.value === "Ngâm" ? ["prep", it.id, "Ngâm", Number(minIn.value) || 15] : ["prep", it.id, opSel.value]) } })] : null,
+      el("button", { class: "btn ghost small", text: "Ướp", on: { click: () => { state.ui.mar[it.id] = mar ? null : { rows: [["", ""]], min: 30 }; renderBoard(); } } }),
+      Object.keys(k.vessels).length ? [vSel, el("button", { class: "btn small", text: "Cho vào", on: { click: () => doAct(["add", vSel.value, it.id]) } })] : null,
+      el("button", { class: "btn icon", text: "Bỏ", title: "Bỏ đi", on: { click: () => { if (confirm(`Bỏ ${it.ing}?`)) doAct(["discard", it.id]); } } })),
+    mar ? marinateForm(it, mar) : null);
+}
+function marinateForm(it, mar) {
+  const rows = mar.rows.map((r, i) => el("div", { class: "row gap" },
+    el("input", { list: "dl-season", class: "in", placeholder: "Gia vị", value: r[0], on: { change: (e) => (r[0] = e.target.value.trim()) } }),
+    el("input", { type: "number", class: "num-in in", placeholder: "lượng", value: r[1], min: 0, step: "any", on: { change: (e) => (r[1] = e.target.value) } }),
+    el("button", { class: "btn icon", text: "×", on: { click: () => { mar.rows.splice(i, 1); renderBoard(); } } })));
+  return el("div", { class: "sub" }, rows,
+    el("div", { class: "acts" },
+      el("button", { class: "btn ghost small", text: "+ gia vị", on: { click: () => { mar.rows.push(["", ""]); renderBoard(); } } }),
+      el("input", { type: "number", class: "num-in in", value: mar.min, min: 1, step: 1, on: { change: (e) => (mar.min = Number(e.target.value)) } }), "phút",
+      el("button", { class: "btn small", text: "Ướp", on: { click: () => {
+        const list = mar.rows.filter((r) => r[0] && Number(r[1]) > 0).map((r) => [r[0], Number(r[1])]);
+        const bad = list.find(([n]) => !state.data.dm[n]);
+        if (bad) { $("#free-err").textContent = `Không có "${bad[0]}" trong danh mục.`; return; }
+        if (!list.length) { $("#free-err").textContent = "Nhập ít nhất một gia vị và lượng."; return; }
+        if (doAct(["marinate", it.id, list, mar.min])) { state.ui.mar[it.id] = null; renderBoard(); }
+      } } })));
+}
+
+function renderStove() {
+  const k = state.free.k;
+  const vs = Object.values(k.vessels);
+  if (!vs.length) {
+    $("#stove").replaceChildren(el("p", { class: "desc", text: "Chưa bắc nồi, chảo nào. Luộc, ninh, nấu cháo: nồi có nước. Chiên, xào, phi, rang: chảo (có hoặc không dầu). Nướng: vỉ. Hấp: xửng. Ngâm, rửa: thau." }));
+    return;
   }
-  $("#proc-table").replaceChildren(table(["Bước", "Tên bước", "Phương pháp", "Chuẩn", "Lửa", "Nhiệt độ", "Thời gian", "Cho vào ở bước này"], rows));
-  Object.keys(procRefs.cps).forEach(showCp);
+  $("#stove").replaceChildren(...vs.map((v) => vesselCard(v)));
 }
-function tasteAt(j) {
-  try { const r = simulate(state.data, buildInput()); state.cp[j] = r.checkpoints[j]; showCp(j); }
-  catch (e) { alert("Không tính được: " + e.message); }
+function vesselCard(v) {
+  const k = state.free.k, s = vesselState(k, v.id);
+  const fire = el("span", { class: "fire" }, FIRE_VN.map((n, i) => el("button", { class: i === v.fire ? "on" : "", text: n, on: { click: () => doAct(["fire", v.id, i]) } })));
+  const wIn = el("input", { type: "number", class: "num-in in", placeholder: "ml", min: 1, step: 1 });
+  const sIng = el("input", { list: "dl-season", class: "in", placeholder: "Gia vị, dầu, nước dùng..." });
+  const sQty = el("input", { type: "number", class: "num-in in", placeholder: "lượng", min: 0, step: "any" });
+  const facts = [`${fmt(s.T)}°C`, s.water > 0.5 ? `nước ${fmt(s.water)} ml` : "khô", s.oil > 0.5 ? `dầu ${fmt(s.oil)} ml` : "",
+    `tổng ${fmt(s.mass)} g`, s.rice ? `gạo chín ${pct(s.rice.gel)}, nhừ ${pct(s.rice.bd)}` : "",
+    s.scorch > 0.3 ? `khê ${fmt(s.scorch, 1)}` : "", s.cloud > 0.2 ? `đục ${fmt(s.cloud, 1)}` : "", s.caramel > 0.3 ? `nước màu ${fmt(s.caramel, 1)}` : ""].filter(Boolean).join(" · ");
+  const taste = state.ui.taste[v.id];
+  return el("div", { class: "vessel" + (v.fire ? " hot" : "") },
+    el("div", { class: "hd" }, el("b", { text: v.id }), fire,
+      el("button", { class: "btn ghost small", text: v.lid ? "Mở nắp" : "Đậy nắp", on: { click: () => doAct(["lid", v.id, v.lid ? 0 : 1]) } }),
+      el("button", { class: "btn ghost small", text: "Nếm", on: { click: () => { state.ui.taste[v.id] = tasteVessel(v.id); renderStove(); } } }),
+      el("button", { class: "btn icon", text: "Đổ bỏ", title: "Đổ bỏ nước và mọi thứ trong nồi", on: { click: () => { if (confirm(`Đổ bỏ toàn bộ nước và mọi thứ trong ${v.id}?`)) doAct(["empty", v.id]); } } })),
+    el("div", { class: "state", text: facts }),
+    s.items.length ? el("ul", {}, s.items.map((x) => { const it = k.items[x.id]; return el("li", {},
+      `${itemLabel(it)} · ${fmt(x.mass)} g` + (it.cls.cookReq > 0 || it.cls.name === "Gạo" ? ` · chín ${pct(x.done)}` : "") + (x.brown > 0.05 ? ` · xém ${fmt(x.brown, 1)}` : "") + " ",
+      el("button", { class: "btn icon", text: "Vớt ra", on: { click: () => doAct(["remove", v.id, x.id]) } })); })) : null,
+    taste ? el("div", { class: "taste" }, el("span", { class: "desc", text: "Vị nước trong nồi:" }), taste.map((t) => el("span", { class: "badge " + (t.cls || ""), text: `${t.tag} ${t.word}` }))) : null,
+    el("div", { class: "acts row wrap-gap" },
+      el("span", { class: "inline" }, wIn, el("button", { class: "btn small", text: "Đổ nước", on: { click: () => { const q = Number(wIn.value); if (q > 0) doAct(["water", v.id, q]); } } })),
+      el("span", { class: "inline" }, sIng, sQty, el("button", { class: "btn small", text: "Cho vào nồi", on: { click: () => {
+        const n = sIng.value.trim(), q = Number(sQty.value);
+        if (!state.data.dm[n]) { $("#free-err").textContent = "Chọn gia vị có trong danh mục."; return; }
+        if (!(q > 0)) { $("#free-err").textContent = "Nhập lượng lớn hơn 0."; return; }
+        doAct(["season", v.id, n, q]);
+      } } }))));
 }
-function applyFix(j, c) {
-  const res = state.cp[j]; if (!res) return;
-  if (res.rEnd < res.lo && res.fixIng && res.addQty > 0) {
-    state.lines.push({ id: uid++, ing: res.fixIng, qty: Math.max(1, Math.round(res.addQty)), step: String(c.step), src: "new", mode: "Tủ lạnh", days: 1, hours: 1 });
-  } else if (res.rEnd > res.hi) {
-    const water = state.lines.filter((l) => state.data.dm[l.ing]?.liq).reduce((s, l) => s + Number(l.qty || 0), 0) || 1000;
-    const dil = res.rEnd / res.hi - 1;
-    if (dil > state.data.P.dilLim && !confirm(`Cần pha thêm khoảng ${Math.round(dil * 100)}% nước, vượt giới hạn ${Math.round(state.data.P.dilLim * 100)}%: các vị khác sẽ nhạt theo và món chỉ đỡ một phần. Vẫn pha?`)) return;
-    state.lines.push({ id: uid++, ing: "Nước lọc", qty: Math.round(water * dil), step: String(c.step), src: "new", mode: "Tủ lạnh", days: 1, hours: 1 });
+// What a cook perceives when tasting the liquid: coarse words relative to the standard dish (no numbers, no instructions).
+function tasteVessel(vid) {
+  const k = state.free.k, v = k.vessels[vid], ref = refOf();
+  const s = vesselState(k, vid);
+  if (s.mass < 1) return [{ tag: "Nồi", word: "trống" }];
+  const target = dish().target;
+  const out = [];
+  TAGS.forEach((t, i) => {
+    if (t === "Thơm") return;
+    const f = state.data.P.minThr[t] ?? 100;
+    const r = ((v.sol[i] / s.mass) * ref.bowl.totalPer + f) / (ref.taste[i] + f);
+    if (target[i] < 2 && r < 1.4) return;
+    const word = r < 0.6 ? "rất nhạt" : r < 0.85 ? "hơi nhạt" : r <= 1.2 ? "vừa" : r <= 1.6 ? "hơi đậm" : "rất đậm";
+    out.push({ tag: t, word, cls: word === "vừa" ? "g-S" : word.startsWith("hơi") ? "g-B" : "g-F" });
+  });
+  return out.length ? out : [{ tag: "Vị", word: "chưa rõ" }];
+}
+function renderLog() {
+  const names = {};
+  for (const it of Object.values(state.free.k.items)) names[it.id] = it.ing;
+  $("#log-n").textContent = state.free.actions.length;
+  $("#log").replaceChildren(...state.free.k.log.map((x) => el("li", { text: `[${fmt(x.t, 1)}′] ${x.text}` })));
+}
+function renderServe() {
+  const k = state.free.k, ref = refOf();
+  const opts = [];
+  for (const v of Object.values(k.vessels)) if (v.items.length || v.water > 1) opts.push([v.id, `${v.id} (múc cả nồi)`]);
+  for (const it of boardItems()) if (it.cls.kind === "item") opts.push([it.id, `${itemLabel(it)} trên thớt`]);
+  if (!opts.some(([id]) => id === state.ui.base)) state.ui.base = opts[0]?.[0] || "";
+  const sel = $("#sv-base");
+  sel.replaceChildren(...(opts.length ? opts : [["", "Chưa có gì để dọn"]]).map(([id, t]) => el("option", { value: id, text: t, selected: id === state.ui.base })));
+  // hint: bowls by the standard amount of base per bowl
+  let hint = "";
+  if (state.ui.base) {
+    let m = 0;
+    if (k.vessels[state.ui.base]) { const v = k.vessels[state.ui.base]; m = v.water + v.oil * 0.5 + v.items.reduce((s, id) => s + itemMass(k, k.items[id]), 0); }
+    else if (k.items[state.ui.base]) m = itemMass(k, k.items[state.ui.base]);
+    hint = `Nền hiện có ${fmt(m)} g; bát chuẩn khoảng ${fmt(ref.baseMass)} g nền mỗi bát → khoảng ${fmt(Math.max(1, Math.round(m / ref.baseMass)))} bát nếu để trống ô Số bát.`;
   }
-  renderPrep(); refreshProcInfo(); tasteAt(j);
-  if (state.result) cook(true);
+  $("#sv-hint").textContent = hint;
+  const tops = boardItems().filter((it) => it.id !== state.ui.base);
+  for (const id of [...state.ui.tops]) if (!tops.some((it) => it.id === id)) state.ui.tops.delete(id);
+  $("#sv-tops").replaceChildren(...(tops.length ? tops.map((it) => el("label", { class: "chip" },
+    el("input", { type: "checkbox", checked: state.ui.tops.has(it.id), on: { change: (e) => { e.target.checked ? state.ui.tops.add(it.id) : state.ui.tops.delete(it.id); } } }),
+    `${itemLabel(it)} ${fmt(itemMass(k, it))} g`)) : [el("span", { class: "desc", text: "Không có gì trên thớt." })]));
+  $("#sv-spr").replaceChildren(...state.ui.spr.map((r, i) => el("div", { class: "row gap" },
+    el("input", { list: "dl-season", class: "in", placeholder: "Tiêu, hành phi, chanh...", value: r[0], on: { change: (e) => (r[0] = e.target.value.trim()) } }),
+    el("input", { type: "number", class: "num-in in", placeholder: "tổng lượng", value: r[1], min: 0, step: "any", on: { change: (e) => (r[1] = Number(e.target.value)) } }),
+    el("button", { class: "btn icon", text: "×", on: { click: () => { state.ui.spr.splice(i, 1); renderServe(); } } }))));
+}
+function serveFree() {
+  const err = $("#free-err"); err.textContent = "";
+  if (!state.ui.base) { err.textContent = "Chưa có gì để dọn."; return; }
+  const spr = state.ui.spr.filter((r) => r[0] && Number(r[1]) > 0);
+  const bad = spr.find(([n]) => !state.data.dm[n]);
+  if (bad) { err.textContent = `Không có "${bad[0]}" trong danh mục.`; return; }
+  const bowls = Number($("#sv-bowls").value) || null;
+  const served = { base: state.ui.base, toppings: [...state.ui.tops], sprinkles: spr.map(([n, q]) => [n, Number(q)]), bowls };
+  const k = cloneKitchen(state.free.k);
+  // sprinkles are bought too (cost)
+  for (const [n, q] of served.sprinkles) k.bought[n] = (k.bought[n] || 0) + q;
+  finish(k, served, "Bếp tự do", [...state.free.actions, ["serve", served.base, served.toppings, served.sprinkles, bowls || 0]]);
 }
 
-// ---------------------------------------------------------------- simulate
-function buildInput() {
-  const proc = {};
-  for (const [k, p] of Object.entries(state.proc)) proc[k] = { temp: p.temp, time: p.time };
-  return {
-    dishId: state.dishId, proc,
-    lines: state.lines.filter((l) => l.ing).map((l) => ({ ing: l.ing, qty: Number(l.qty) || 0, step: l.step ? Number(l.step) : null, fresh: lineFresh(l).value, lot: l.src })),
-    target: $("#target").value ? Number($("#target").value) : null,
-    price: $("#price").value ? Number($("#price").value) : null,
-    traffic: $("#traffic").value !== "" ? Number($("#traffic").value) : null,
-  };
+// ---------------------------------------------------------------- judging & results
+function finish(k, served, mode, script) {
+  let j;
+  try { j = judge(state.data, state.cfg, state.dishId, k, served, refOf()); }
+  catch (e) { (mode === "Bếp tự do" ? $("#free-err") : $("#std-err")).textContent = "Không dọn được: " + e.message; return; }
+  state.last = { k, served, mode, script, dishId: state.dishId, price: null, traffic: null, j };
+  const h = store.get(HIST_KEY, []);
+  h.unshift({ t: new Date().toISOString(), dish: `${j.dish.id} ${j.dish.name}`, mode, total: j.total, grade: j.grade, bowls: j.bowl.bowls,
+    cost: Math.round(j.business.costPortion), profit: Math.round(j.business.profit), top: j.notes[0]?.text || "" });
+  store.set(HIST_KEY, h.slice(0, 60));
+  renderResult(); renderHistory();
+  $("#sec-result").hidden = false; $("#sec-result").scrollIntoView({ behavior: "smooth", block: "start" });
 }
-function onChange() {
-  state.cp = {};
-  refreshProcInfo();
-  if (state.result) cook(true);
+function rejudge() {
+  const L = state.last; if (!L) return;
+  L.j = judge(state.data, state.cfg, L.dishId, L.k, L.served, refOf(L.dishId), { price: L.price || undefined, traffic: L.traffic ?? undefined });
+  renderResult();
 }
-["#target", "#price", "#traffic"].forEach((s) => $(s).addEventListener("change", () => state.result && cook(true)));
-$("#btn-cook").addEventListener("click", () => cook(false));
-
-function cook(silent) {
-  try {
-    const r = simulate(state.data, buildInput());
-    state.result = r;
-    renderResult();
-    $("#sec-result").hidden = false;
-    $("#cook-msg").textContent = silent ? "Kết quả đã cập nhật theo thay đổi." : "";
-    if (!silent) $("#sec-result").scrollIntoView({ behavior: "smooth", block: "start" });
-  } catch (e) { $("#cook-msg").className = "err"; $("#cook-msg").textContent = "Không nấu được: " + e.message; }
-}
-
-// ---------------------------------------------------------------- result
-function stat(k, v, cls = "") { return el("div", { class: "stat " + cls }, el("div", { class: "k", text: k }), el("div", { class: "v" }, v)); }
-function summaryRows(r) {
-  const s = r.scores, b = r.business;
-  return [
-    ["Số phần phục vụ được (cho bao nhiêu người)", fmt(r.Pserv)], ["Số phần của nồi (theo nền nồi)", fmt(r.Npot, 1)], ["Điểm nghẽn", r.bottleneck || "–"],
-    ["Điểm tổng (0-100)", fmt(s.total, 1)], ["Hạng món", s.grade], ["Lý do bị chặn", s.reasons.join(" ") || "Không"],
-    ["Điểm định lượng (đúng lượng từng vai trò)", fmt(s.roles, 1)], ["Điểm cân bằng vị", fmt(s.taste, 1)], ["Cộng/trừ nguyên liệu thêm", fmt(s.adj, 1)],
-    ["Hệ số chế biến K (từ quy trình)", fmt(s.K, 3)], ["Hệ số độ tươi", fmt(s.QF, 3)],
-    ["Nước còn lại so với chuẩn", fmt(r.summary.wRatio, 2)], ["Hệ số chiết xuất", fmt(r.summary.Eext, 2)], ["Hệ số nồng độ nước sốt", fmt(r.summary.CF, 2)],
-    ["Chi phí nguyên liệu đã bỏ vào nồi", money(b.costTotal)], ["Chi phí mỗi phần phục vụ", money(b.costPortion)],
-    ["Giá thị trường (chi phí chuẩn x 2)", money(b.market)], ["Giá khách quen (quán ngoài đời)", money(b.ref)], ["Giá khách sẵn sàng trả (theo điểm)", money(b.wtp)],
-    ["Giá bán áp dụng", money(b.price)], ["Điểm giá (0-1)", fmt(b.priceScore, 2)], ["Độ hút khách", pct(b.attract)],
-    ["Lượng khách quan tâm", fmt(b.traffic)], ["Khách gọi món", fmt(b.orders)], ["Phần bán được", fmt(b.sold)], ["Doanh thu", money(b.revenue)],
-    ["Nguyên liệu sống còn dùng lại được (giá trị)", money(b.leftover)], ["Hao hụt: phần nấu sẵn không bán được", money(b.waste)],
-    ["Lợi nhuận đêm", money(b.profit)], ["Biên lợi nhuận", pct(b.margin)], ["Giá cho lãi cao nhất", `${money(b.best.price)} (lãi ${money(b.best.profit)})`],
-  ];
-}
-const TABS = [["tong", "Bảng tổng hợp"], ["vi", "Hồ sơ vị"], ["vaitro", "Vai trò"], ["quytrinh", "Quy trình"], ["nem", "Mốc nếm"], ["nl", "Nguyên liệu"], ["gia", "Thử giá"]];
+let resTab = "notes";
 function renderResult() {
-  const r = state.result, s = r.scores, b = r.business;
-  $("#hero").replaceChildren(...[
-    stat("Phục vụ được", el("span", {}, `${fmt(r.Pserv)} phần`, el("div", { class: "desc", text: `Nồi đủ ${fmt(r.Npot, 1)} phần · nghẽn: ${r.bottleneck || "–"}` })), "main"),
-    stat("Độ ngon", el("span", {}, `${fmt(s.total, 1)} `, el("span", { class: "badge " + gradeClass(s.grade), text: s.grade })), s.blocked ? "block" : "main"),
-    stat("Chi phí mỗi phần", money(b.costPortion)),
-    stat("Giá thị trường", money(b.market)),
-    stat("Độ hút khách", pct(b.attract)),
-    stat("Lợi nhuận đêm", el("span", { class: b.profit >= 0 ? "good" : "bad", text: money(b.profit) })),
-    s.blocked ? stat("Bị chặn vì", el("span", { class: "bad", style: "font-size:15px", text: s.reasons.join(" ") }), "block") : null].filter(Boolean));
-  $("#tabs").replaceChildren(...TABS.map(([k, t]) => el("button", { class: "tab" + (state.tab === k ? " on" : ""), text: t, on: { click: () => { state.tab = k; renderResult(); } } })));
-  const body = $("#tab-body");
-  const tr = (cells, nums = []) => el("tr", {}, cells.map((c, i) => el("td", { class: nums.includes(i) ? "n" : "" }, c)));
-  if (state.tab === "tong") body.replaceChildren(table(["Chỉ số", "Giá trị"], summaryRows(r).map(([k, v]) => tr([k, v], [1])), [1]));
-  if (state.tab === "vi") {
-    const maxR = Math.max(2, ...r.flavour.map((f) => f.rp));
-    body.replaceChildren(el("p", { class: "hint", text: "Tỉ lệ cảm nhận so với món chuẩn, sau tương tác giữa các vị. Vạch xanh là khoảng tối ưu; vạch đen là món của bạn." }),
-      table(["Vị", "Mức mục tiêu", "Cường độ thực", "Cường độ chuẩn", "Tỉ lệ", "Sau tương tác", "Khoảng tối ưu", "", "Điểm", "Trạng thái"],
-        r.flavour.map((f) => {
-          const bar = el("div", { class: "bar" }, el("div", { class: "win", style: `left:${(f.lo / maxR) * 100}%;width:${((Math.min(f.hi, maxR) - f.lo) / maxR) * 100}%` }),
-            el("div", { class: "dot", style: `left:calc(${(Math.min(f.rp, maxR) / maxR) * 100}% - 2px)` }));
-          return tr([f.tag, f.v, fmt(f.actual), fmt(f.std), fmt(f.r, 2), fmt(f.rp, 2), `${fmt(f.lo, 2)} – ${fmt(f.hi, 2)}`, bar, fmt(f.score, 0), el("span", { class: "st-" + f.status, text: f.status })], [2, 3, 4, 5, 8]);
-        }), [2, 3, 4, 5, 8]));
+  const L = state.last, j = L.j, b = j.business, ref = refOf(L.dishId);
+  $("#res-title").textContent = `${j.dish.id} ${j.dish.name} · ${L.mode}`;
+  const blocked = j.reasons.length > 0;
+  const hero = el("div", { class: "hero" },
+    el("div", { class: "stat main" + (blocked ? " block" : "") }, el("div", { class: "k", text: "Độ ngon" }), el("div", { class: "v" }, fmt(j.total, 1), " ", el("span", { class: "badge " + gradeClass(j.grade), text: j.grade }))),
+    el("div", { class: "stat" }, el("div", { class: "k", text: "Số bát (người ăn)" }), el("div", { class: "v", text: fmt(j.bowl.bowls) }), el("div", { class: "desc", text: `nền ${fmt(j.bowl.basePer)} g/bát, chuẩn ${fmt(ref.baseMass)} g` })),
+    el("div", { class: "stat" }, el("div", { class: "k", text: "Chi phí mỗi bát" }), el("div", { class: "v", text: money(b.costPortion) }), el("div", { class: "desc", text: `cả mẻ ${money(b.costTotal)}` })),
+    el("div", { class: "stat" }, el("div", { class: "k", text: "Giá thị trường" }), el("div", { class: "v", text: money(b.market) }), el("div", { class: "desc", text: `khách sẵn sàng trả ${money(b.wtp)}` })),
+    el("div", { class: "stat" }, el("div", { class: "k", text: "Lợi nhuận đêm" }), el("div", { class: "v " + (b.profit >= 0 ? "good" : "bad"), text: money(b.profit) }), el("div", { class: "desc", text: `bán ${b.sold}/${j.bowl.bowls} bát ở giá ${money(b.price)}` })));
+  const reasons = blocked ? el("div", { class: "reasons" }, el("b", { text: "Không phục vụ được: " }), j.reasons.join(" ")) : null;
+  const dims = [["comp", "Thành phần mỗi bát"], ["taste", "Vị"], ["texture", "Kết cấu và độ chín"], ["aroma", "Hương"]].map(([k2, n]) =>
+    el("div", { class: "dim" }, el("span", { text: `${n} (${fmt(DIM_W[k2] * 100)}%)` }),
+      el("div", { class: "bar" }, el("div", { class: "fill", style: `width:${Math.max(0, Math.min(100, j.S[k2]))}%;background:${j.S[k2] >= 85 ? "var(--ok)" : j.S[k2] >= 60 ? "var(--warn)" : "var(--bad)"}` })),
+      el("b", { class: "n", text: fmt(j.S[k2], 1) })));
+  const tabs = [["notes", "Vì sao mất điểm"], ["comp", "Thành phần"], ["taste", "Vị và hương"], ["tex", "Kết cấu"], ["biz", "Kinh doanh"], ["log", "Nhật ký nấu"]];
+  const tabBar = el("div", { class: "tabs" }, tabs.map(([id, n]) => el("button", { class: "tab" + (resTab === id ? " on" : ""), text: n, on: { click: () => { resTab = id; renderResult(); } } })));
+  $("#res").replaceChildren(hero, reasons, ...dims, tabBar, resultTab(j, L, ref),
+    el("div", { class: "row wrap-gap" }, el("button", { class: "btn ghost", text: "Tải kết quả (.xlsx)", on: { click: exportResult } }),
+      el("button", { class: "btn ghost", text: "Tải kịch bản (.json)", on: { click: () => download(`kich-ban-${j.dish.id}.json`, JSON.stringify({ dish: j.dish.id, actions: L.script }, null, 1), "application/json") } })));
+}
+function resultTab(j, L, ref) {
+  const b = j.business;
+  if (resTab === "notes") {
+    if (!j.notes.length) return el("p", { class: "good", text: "Không mất điểm ở đâu: bát này giống bát chuẩn." });
+    return table(["Mặt", "Nguyên nhân", "Điểm mất"], j.notes.slice(0, 20).map((n) => el("tr", {}, td(n.dim), td(n.text), td(n.loss > 0 ? "-" + fmt(n.loss, 1) : n.loss < 0 ? "+" + fmt(-n.loss, 1) : "trần", "n"))), [2]);
   }
-  if (state.tab === "vaitro") body.replaceChildren(table(["Vai trò", "Loại", "Nhóm chức năng", "Quan trọng", "Tổng lượng (quy đổi)", "Chuẩn/phần", "Tỉ lệ so chuẩn", "Hạng", "Tương thích TB", "Điểm", "Sức chứa", "Tồn sau bán (không phạt)"],
-    r.roles.map((ro) => tr([ro.role, ro.type, ro.func, ro.imp, fmt(ro.L, 1), fmt(ro.std, 2), ro.included ? fmt(ro.ratio, 2) : "không dùng",
-      ro.included ? el("span", { class: "badge " + gradeClass(ro.grade), text: ro.grade }) : "–", fmt(ro.compatAvg, 1), fmt(ro.score, 1), ro.cap === null ? "–" : fmt(ro.cap), fmt(ro.left, 1)], [3, 4, 5, 6, 8, 9, 10, 11])), [3, 4, 5, 6, 8, 9, 10, 11]));
-  if (state.tab === "quytrinh") body.replaceChildren(
-    el("p", { class: "hint", text: `K = ${fmt(r.summary.Kproc, 3)} · nước còn lại ${fmt(r.summary.wRatio, 2)} lần chuẩn · chiết xuất ${fmt(r.summary.Eext, 2)} · hương từ bước tạo hương ${fmt(r.summary.aroma, 2)}` + (r.summary.dry ? " · CẠN CHÁY" : "") }),
-    table(["Bước", "Tên", "Kiểu", "Nhiệt dùng", "Phút dùng", "Liều nhiệt", "Lệch thiếu", "Lệch quá", "Phần trừ", "Nhận xét"],
-      r.proc.map((p) => tr([p.k, p.name, p.type, p.tempUsed === null ? "–" : fmt(p.tempUsed), fmt(p.timeUsed, 1), fmt(p.dose, 2), fmt(p.zU, 1), fmt(p.zO, 1), pct(p.pen),
-        el("span", { class: p.fatal ? "bad" : p.pen > 0 ? "warn" : "good", text: p.comment })], [3, 4, 5, 6, 7, 8])), [3, 4, 5, 6, 7, 8]));
-  if (state.tab === "nem") body.replaceChildren(r.checkpoints.length ? table(["Bước", "Thời điểm", "Vị cần nếm", "Tỉ lệ lúc nếm", "Tỉ lệ khi xong", "Khoảng", "Nhận định", "Gợi ý", "Sửa được?"],
-    r.checkpoints.map((c) => tr([c.step, c.time, c.text, fmt(c.rNow, 2), fmt(c.rEnd, 2), `${fmt(c.lo, 2)} – ${fmt(c.hi, 2)}`, c.verdict, c.hint, c.fixable], [3, 4]))) : el("p", { class: "muted", text: "Món này không có mốc nếm." }));
-  if (state.tab === "nl") body.replaceChildren(table(["Nguyên liệu", "Lượng", "Vai trò", "Điểm TT", "Cách chia", "Bước cho vào", "Liều mỗi phần", "Độ tươi", "Cộng/trừ", "Chi phí"],
-    r.lines.map((l) => tr([l.ing, `${fmt(l.qty, 1)} ${l.unit}`, l.role, l.score, l.chia, l.step, fmt(l.dose, 2), `${fmt(l.fresh, 1)} ${l.freshStatus}`, fmt(l.adj, 1), money(l.cost)], [1, 3, 6, 8, 9])), [1, 3, 6, 8, 9]));
-  if (state.tab === "gia") body.replaceChildren(el("p", { class: "hint", text: "Cùng nồi này, bán ở các mức giá khác nhau. Giảm giá hút thêm khách nhưng chỉ bán được tối đa số phần đã nấu; giá quá cao so với giá khách sẵn sàng trả thì không ai mua." }),
-    table(["Giá / giá thị trường", "Giá bán", "Điểm giá", "Độ hút khách", "Khách gọi", "Bán được", "Doanh thu", "Lợi nhuận"],
-      b.sweep.map((x) => el("tr", { style: x.price === b.best.price ? "background:#e7f4ea" : "" }, [fmt(x.rho, 1), money(x.price), fmt(x.priceScore, 2), pct(x.attract), fmt(x.orders), fmt(x.sold), money(x.revenue), money(x.profit)].map((c) => el("td", { class: "n", text: c })))), [0, 1, 2, 3, 4, 5, 6, 7]));
+  if (resTab === "comp") return table(["Thành phần", "Mỗi bát", "Tỉ lệ so chuẩn", "Điểm", "Hệ số k"],
+    j.comp.map((x) => el("tr", {}, td(x.name), td(x.text), td(fmt(x.r * 100) + "%", "n"), td(fmt(x.s, 1), "n"), td(fmt(x.k, 2), "n"))), [2, 3, 4]);
+  if (resTab === "taste") {
+    const rows = j.tastes.map((x) => {
+      const max = 2.2, pos = (v) => `${Math.min(100, (v / max) * 100)}%`;
+      return el("tr", {}, td(x.tag), td(String(x.v), "n"), td(fmt(x.rp, 2), "n"), td(`${fmt(x.lo, 2)}-${fmt(x.hi, 2)}`, "n"),
+        td(el("div", { class: "bar" }, el("div", { class: "win", style: `left:${pos(x.lo)};width:calc(${pos(x.hi)} - ${pos(x.lo)})` }), el("div", { class: "dot", style: `left:${pos(x.rp)}` }))),
+        td(el("span", { class: "st-" + x.status, text: x.status })), td(fmt(x.s, 1), "n"));
+    });
+    const a = j.tastes.find((x) => x.tag === "Thơm").parts;
+    return el("div", {}, table(["Vị", "Mức mục tiêu", "Tỉ lệ so chuẩn", "Khoảng tối ưu", "", "", "Điểm"], rows, [1, 2, 3, 6]),
+      el("p", { class: "hint", text: `Hương nấu ${fmt(a.base.r, 2)} lần chuẩn (${fmt(a.base.s, 1)} điểm)` + (a.hasTop ? `; hương tươi ${fmt(a.top.r, 2)} lần chuẩn (${fmt(a.top.s, 1)} điểm).` : ".") }),
+      j.extras.length ? table(["Nguyên liệu ngoài công thức", "Mỗi bát", "Điểm tương thích", "Cộng/trừ"], j.extras.map((e) => el("tr", {}, td(e.ing), td(fmt(e.dose, 1), "n"), td(String(e.score), "n"), td(fmt(e.adj, 1), "n"))), [1, 2, 3]) : null);
+  }
+  if (resTab === "tex") return j.tex.length ? table(["Mục", "Chi tiết", "Điểm", "Hệ số k"], j.tex.map((x) => el("tr", {}, td(x.name), td(x.text), td(fmt(x.s, 1), "n"), td(fmt(x.k, 2), "n"))), [2, 3])
+    : el("p", { class: "muted", text: "Không có mục kết cấu." });
+  if (resTab === "biz") {
+    const pIn = el("input", { type: "number", class: "num-in wide in", value: b.price, min: 1000, step: 1000, on: { change: (e) => { L.price = Number(e.target.value) || null; rejudge(); } } });
+    const tIn = el("input", { type: "number", class: "num-in in", value: b.traffic, min: 0, step: 1, on: { change: (e) => { L.traffic = Number(e.target.value); rejudge(); } } });
+    const rows = [["Chi phí cả mẻ (mọi nguyên liệu đã lấy)", money(b.costTotal)], ["Chi phí mỗi bát", money(b.costPortion)], ["Chi phí mỗi bát của món chuẩn", money(sumCost(ref.bought) / ref.bowls)],
+      ["Giá thị trường (chi phí chuẩn x 2)", money(b.market)], ["Giá khách quen", money(b.ref)], ["Giá khách sẵn sàng trả (theo độ ngon)", money(b.wtp)],
+      ["Điểm giá", fmt(b.priceScore, 2)], ["Độ hút khách", pct(b.attract)], ["Khách gọi", fmt(b.orders)], ["Bán được", `${b.sold} / ${j.bowl.bowls} bát`],
+      ["Doanh thu", money(b.revenue)], ["Lợi nhuận", money(b.profit)], ["Biên lợi nhuận", b.margin === null ? "–" : pct(b.margin)]];
+    return el("div", {}, el("div", { class: "row wrap-gap" }, el("label", { class: "inline" }, "Giá bán", pIn), el("label", { class: "inline" }, "Khách quan tâm mỗi đêm", tIn)),
+      table(["Chỉ số", "Giá trị"], rows.map(([a, v]) => el("tr", {}, td(a), td(v, "n"))), [1]),
+      el("h3", { text: "Thử giá" }),
+      table(["Giá", "Điểm giá", "Độ hút khách", "Khách gọi", "Bán", "Doanh thu", "Lợi nhuận"], b.sweep.map((x) => el("tr", { class: x.price === b.best.price ? "ok-row" : "" },
+        td(money(x.price), "n"), td(fmt(x.priceScore, 2), "n"), td(pct(x.attract), "n"), td(fmt(x.orders), "n"), td(fmt(x.sold), "n"), td(money(x.revenue), "n"), td(money(x.profit), "n"))), [0, 1, 2, 3, 4, 5, 6]));
+  }
+  return el("ol", { class: "log" }, L.k.log.map((x) => el("li", { text: `[${fmt(x.t, 1)}′] ${x.text}` })));
 }
+const sumCost = (bought) => Object.entries(bought).reduce((s, [n, q]) => s + q * (state.data.dm[n]?.priceG || 0), 0);
 
-// ---------------------------------------------------------------- export & history
-$("#btn-export").addEventListener("click", () => {
-  const r = state.result; if (!r) return;
+function exportResult() {
+  const L = state.last, j = L.j, b = j.business;
   const wb = XLSX.utils.book_new();
-  const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
-  add("Tổng hợp", [["Món", r.dish.name], ...summaryRows(r)]);
-  add("Hồ sơ vị", [["Vị", "Mức mục tiêu", "Cường độ thực", "Cường độ chuẩn", "Tỉ lệ", "Sau tương tác", "Cận dưới", "Cận trên", "Điểm", "Trạng thái"],
-    ...r.flavour.map((f) => [f.tag, f.v, Math.round(f.actual), Math.round(f.std), +f.r.toFixed(3), +f.rp.toFixed(3), f.lo, f.hi, Math.round(f.score), f.status])]);
-  add("Vai trò", [["Vai trò", "Loại", "Nhóm chức năng", "Quan trọng", "Tổng lượng", "Chuẩn/phần", "Tỉ lệ", "Hạng", "Điểm", "Tồn"],
-    ...r.roles.map((ro) => [ro.role, ro.type, ro.func, ro.imp, ro.L, ro.std, +ro.ratio.toFixed(3), ro.grade, +ro.score.toFixed(1), +ro.left.toFixed(1)])]);
-  add("Quy trình", [["Bước", "Tên", "Kiểu", "Nhiệt dùng", "Phút dùng", "Liều nhiệt", "Phần trừ", "Nhận xét"],
-    ...r.proc.map((p) => [p.k, p.name, p.type, p.tempUsed, p.timeUsed, +p.dose.toFixed(3), +p.pen.toFixed(3), p.comment])]);
-  add("Nguyên liệu", [["Nguyên liệu", "Lượng", "Đơn vị", "Vai trò", "Bước", "Liều mỗi phần", "Độ tươi", "Cộng/trừ", "Chi phí"],
-    ...r.lines.map((l) => [l.ing, l.qty, l.unit, l.role, l.step, +l.dose.toFixed(3), l.fresh, +l.adj.toFixed(2), Math.round(l.cost)])]);
-  add("Thử giá", [["Giá / thị trường", "Giá", "Độ hút khách", "Bán được", "Doanh thu", "Lợi nhuận"], ...r.business.sweep.map((x) => [x.rho, x.price, +x.attract.toFixed(3), x.sold, x.revenue, Math.round(x.profit)])]);
-  XLSX.writeFile(wb, `ket-qua-${r.dish.id}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.xlsx`);
-});
-$("#btn-save").addEventListener("click", () => {
-  const r = state.result; if (!r) return;
-  const h = store.get("qad-history", []);
-  const note = prompt("Ghi chú cho lần nấu này (tùy chọn):", "") ?? "";
-  h.unshift({ t: new Date().toLocaleString("vi-VN"), dish: r.dish.name, note, P: r.Pserv, N: +r.Npot.toFixed(1), total: r.scores.total, grade: r.scores.grade,
-    cost: r.business.costPortion, price: r.business.price, attract: r.business.attract, profit: r.business.profit });
-  store.set("qad-history", h.slice(0, 50)); renderHistory();
-});
-$("#btn-clear-history").addEventListener("click", () => { if (confirm("Xóa toàn bộ lịch sử nấu?")) { store.set("qad-history", []); renderHistory(); } });
-function renderHistory() {
-  const h = store.get("qad-history", []);
-  $("#sec-history").hidden = !h.length;
-  $("#history").replaceChildren(table(["Lúc", "Món", "Ghi chú", "Phần", "Điểm", "Hạng", "Chi phí/phần", "Giá bán", "Độ hút khách", "Lợi nhuận"],
-    h.map((x) => el("tr", {}, [x.t, x.dish, x.note, fmt(x.P), fmt(x.total, 1), x.grade, money(x.cost), money(x.price), pct(x.attract), money(x.profit)].map((c, i) => el("td", { class: i >= 3 && i !== 5 ? "n" : "", text: c }))))));
+  const sum = [["Món", `${j.dish.id} ${j.dish.name}`], ["Chế độ", L.mode], ["Độ ngon", j.total], ["Hạng", j.grade], ["Không phục vụ được vì", j.reasons.join(" ")],
+    ["Thành phần", +j.S.comp.toFixed(1)], ["Vị", +j.S.taste.toFixed(1)], ["Kết cấu và độ chín", +j.S.texture.toFixed(1)], ["Hương", +j.S.aroma.toFixed(1)],
+    ["Số bát", j.bowl.bowls], ["Nền mỗi bát (g)", Math.round(j.bowl.basePer)], ["Chi phí cả mẻ", Math.round(b.costTotal)], ["Chi phí mỗi bát", Math.round(b.costPortion)],
+    ["Giá thị trường", b.market], ["Giá bán", b.price], ["Khách gọi", b.orders], ["Bán", b.sold], ["Doanh thu", b.revenue], ["Lợi nhuận", Math.round(b.profit)]];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), "Kết quả");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Mặt", "Nguyên nhân", "Điểm mất"], ...j.notes.map((n) => [n.dim, n.text, +n.loss.toFixed(2)])]), "Vì sao mất điểm");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Phút", "Thao tác"], ...L.k.log.map((x) => [x.t, x.text])]), "Nhật ký nấu");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Nguyên liệu", "Lượng", "Đơn vị", "Thành tiền"], ...Object.entries(L.k.bought).map(([n, q]) => [n, q, unitOf(n), Math.round(q * (state.data.dm[n]?.priceG || 0))])]), "Nguyên liệu đã dùng");
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  download(`ket-qua-${j.dish.id}.xlsx`, out, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+}
+function download(name, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = el("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function loadScriptFile(file) {
+  file.text().then((t) => {
+    const o = JSON.parse(t);
+    if (!Array.isArray(o.actions)) throw new Error("File không có danh sách actions.");
+    if (o.dish && o.dish !== state.dishId) selectDish(o.dish);
+    const sv = o.actions.find((a) => a[0] === "serve");
+    state.free.actions = o.actions.filter((a) => a[0] !== "serve");
+    state.free.k = replay(state.free.actions);
+    if (sv) { state.ui.base = sv[1]; state.ui.tops = new Set(sv[2] || []); state.ui.spr = (sv[3] || []).map((x) => [...x]); $("#sv-bowls").value = sv[4] || ""; }
+    setMode("free");
+  }).catch((e) => { $("#free-err").textContent = "Không nạp được kịch bản: " + e.message; });
 }
 
-renderHistory();
+function renderHistory() {
+  const h = store.get(HIST_KEY, []);
+  $("#sec-hist").hidden = !h.length;
+  $("#hist").replaceChildren(table(["Lúc", "Món", "Chế độ", "Điểm", "Hạng", "Bát", "Chi phí/bát", "Lợi nhuận", "Mất điểm nhiều nhất"],
+    h.slice(0, 20).map((x) => el("tr", {}, td(new Date(x.t).toLocaleString("vi-VN")), td(x.dish), td(x.mode), td(fmt(x.total, 1), "n"),
+      td(el("span", { class: "badge " + gradeClass(x.grade), text: x.grade })), td(fmt(x.bowls), "n"), td(money(x.cost), "n"), td(money(x.profit), "n"), td(x.top))), [3, 5, 6, 7]));
+}
+
+function runTests() {
+  const box = $("#tests"); box.replaceChildren(el("p", { class: "muted", text: "Đang chạy..." }));
+  setTimeout(() => {
+    let res;
+    try { res = runCases(state.data, state.cfg); } catch (e) { box.replaceChildren(el("p", { class: "err", text: "Lỗi: " + e.message })); return; }
+    const order = [];
+    for (const d of [...new Set(res.map((r) => r.d))]) {
+      const rs = res.filter((r) => r.d === d);
+      order.push(...rs.filter((r) => r.name === "Chuẩn"), ...rs.filter((r) => r.name !== "Chuẩn").sort((a, b) => a.expect[0] + a.expect[1] - b.expect[0] - b.expect[1]));
+    }
+    const pass = res.filter((r) => r.ok).length;
+    box.replaceChildren(el("p", { class: pass === res.length ? "good" : "warn", text: `${pass}/${res.length} kịch bản nằm trong khoảng kỳ vọng của người nấu thật.` }),
+      table(["Món", "Tình huống", "Kỳ vọng", "Điểm", "Hạng", "TP/Vị/KC/Hương", "Nguyên nhân chính"], order.map((r) => el("tr", { class: r.ok ? "ok-row" : "bad-row" },
+        td(r.d), td(r.name), td(`${r.expect[0]}-${r.expect[1]}`, "n"), td(r.total === null ? "lỗi" : fmt(r.total, 1), "n"), td(r.grade),
+        td(Object.values(r.S).map((x) => fmt(x)).join(" / "), "nowrap"), td((r.reasons ? r.reasons + " " : "") + r.top))), [2, 3]));
+  }, 30);
+}
+
+// ---------------------------------------------------------------- wiring
+$("#file").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  $("#data-status").className = "muted"; $("#data-status").textContent = "Đang đọc " + f.name + "...";
+  try { await loadBuffer(await f.arrayBuffer(), f.name); } catch (err) { showLoadError(err); }
+  e.target.value = "";
+});
+$("#btn-default").addEventListener("click", loadDefault);
+document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+$("#std-portions").addEventListener("change", (e) => {
+  const v = Math.round(Number(e.target.value));
+  if (!(v >= 1 && v <= 200)) { e.target.value = state.std.portions; return; }
+  state.std.portions = v; resetStd(); renderStd();
+});
+$("#std-reset").addEventListener("click", () => { resetStd(); renderStd(); });
+$("#std-cook").addEventListener("click", cookStd);
+$("#std-to-free").addEventListener("click", stdToFree);
+document.querySelectorAll("[data-cook]").forEach((b) => b.addEventListener("click", () => doAct(["cook", Number(b.dataset.cook)])));
+$("#cook-go").addEventListener("click", () => { const n = Number($("#cook-n").value); if (n > 0 && n <= 600) doAct(["cook", n]); else $("#free-err").textContent = "Số phút từ 0,5 đến 600."; });
+$("#undo").addEventListener("click", undo);
+$("#free-reset").addEventListener("click", () => { if (!state.free.actions.length || confirm("Bỏ hết thao tác và làm lại từ đầu?")) { resetFree(); renderFree(); } });
+$("#buy").addEventListener("click", buy);
+$("#buy-ing").addEventListener("change", buyInfo);
+$("#buy-qty").addEventListener("keydown", (e) => { if (e.key === "Enter") buy(); });
+document.querySelectorAll("[data-vessel]").forEach((b) => b.addEventListener("click", () => {
+  const kind = b.dataset.vessel, vs = state.free.k.vessels;
+  let n = 1; while (vs[`${kind} ${n}`]) n++;
+  doAct(["vessel", `${kind} ${n}`, kind]);
+}));
+$("#sv-base").addEventListener("change", (e) => { state.ui.base = e.target.value; renderServe(); });
+$("#sv-add-spr").addEventListener("click", () => { state.ui.spr.push(["", ""]); renderServe(); });
+$("#serve").addEventListener("click", serveFree);
+$("#save-script").addEventListener("click", () => download(`bep-tu-do-${state.dishId}.json`, JSON.stringify({ dish: state.dishId, actions: state.free.actions }, null, 1), "application/json"));
+$("#load-script").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) loadScriptFile(f); e.target.value = ""; });
+$("#hist-clear").addEventListener("click", () => { if (confirm("Xóa toàn bộ lịch sử nấu thử?")) { store.set(HIST_KEY, []); renderHistory(); } });
+$("#run-tests").addEventListener("click", runTests);
+window.addEventListener("error", (e) => console.error(e.error || e.message));
 loadDefault();
