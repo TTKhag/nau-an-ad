@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bếp thử Quán Âm Dương v6</title>
+  <title>Bếp thử Quán Âm Dương v7</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=6.1">
+  <link rel="stylesheet" href="./style.css?v=7.0">
 </head>
 <body>
   <header class="top">
     <div class="wrap">
-      <h1>Bếp thử Quán Âm Dương <span class="ver">v6</span></h1>
+      <h1>Bếp thử Quán Âm Dương <span class="ver">v7</span></h1>
       <p class="sub">Nấu như ngoài bếp: lấy nguyên liệu, sơ chế, ướp, bắc nồi, chỉnh lửa, đun, vớt, nêm, dọn ra bát. Bát của bạn được so với bát của món chuẩn để ra độ ngon, số bát, chi phí và lợi nhuận.</p>
     </div>
   </header>
@@ -70,7 +70,8 @@
         <div class="panel">
           <h3>Chợ và kho</h3>
           <label class="field">Nguyên liệu <input id="buy-ing" list="dl-all" class="in" placeholder="Gõ tên, ví dụ Gà ta"></label>
-          <div class="row gap"><label class="field">Lượng <input type="number" id="buy-qty" min="1" step="1" class="num-in in"></label>
+          <div class="row gap"><label class="field">Lượng <input type="number" id="buy-qty" min="0.5" step="any" class="num-in in"></label>
+            <label class="field">Cỡ (g mỗi đơn vị) <input type="number" id="buy-size" min="1" step="1" class="num-in in" placeholder="TB"></label>
             <label class="field">Độ tươi <input type="number" id="buy-fresh" min="0" max="100" step="1" value="100" class="num-in in"></label></div>
           <p id="buy-info" class="desc"></p>
           <button class="btn small" id="buy">Lấy ra thớt</button>
@@ -127,6 +128,6 @@
     <datalist id="dl-season"></datalist>
   </main>
   <footer class="wrap small-text muted">Số liệu là ước lượng cho game, chưa playtest. Mọi hằng số nằm trong file Excel (sheet Nhóm nấu, Cách sơ chế, Kịch bản chuẩn, Tham số mô phỏng).</footer>
-  <script type="module" src="./app.js?v=6.2"></script>
+  <script type="module" src="./app.js?v=7.0"></script>
 </body>
 </html>

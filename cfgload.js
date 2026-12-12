@@ -1,12 +1,19 @@
-// Build the simulator config object from plain rows (from the workbook sheets or cfg6.json).
+// Build the simulator config object from plain rows (workbook sheets or a JSON dump). Model v7.
+const NUMK = ["rho", "cp", "kc", "Tdone", "Tsafe", "holdSafe", "lossMax", "lossT50", "lossW", "colK95", "colEa", "colLevel", "doseK100", "doseZ", "doseTmin",
+  "loss", "xfrac", "tauX", "absorb", "tauRel", "brownK", "tolU", "tolO", "overLoss", "imp0"];
 export function buildCfg(raw) {
   const classes = {};
   for (const c of raw.classes) {
-    const [name, kind, cookReq, unsafe, loss, xfrac, tauX, absorb, tauRel, brownK, tolU, tolO, imp0, ops, desc] = c;
-    classes[name] = { name, kind, cookReq: +cookReq, unsafe: !!+unsafe, loss: +loss, xfrac: +xfrac, tauX: +tauX, absorb: +absorb, tauRel: +tauRel,
-      brownK: +brownK, tolU: +tolU, tolO: +tolO, imp0: +imp0, overLoss: raw.overLoss?.[name] ?? 70, ops: String(ops || "").split(",").map((s) => s.trim()).filter(Boolean), desc };
+    const o = { ...c };
+    for (const k of NUMK) o[k] = +(c[k] ?? 0) || 0;
+    o.unsafe = !!+c.unsafe;
+    o.ops = String(c.ops || "").split(",").map((s) => s.trim()).filter(Boolean);
+    classes[o.name] = o;
   }
   const cuts = {};
-  for (const [name, cook, absorb, release, note] of raw.cuts) cuts[name] = { name, cook: +cook, absorb: +absorb, release: +release, note };
-  return { classes, cuts, prepOnly: raw.prepOnly || {}, classOf: raw.classOf, scripts: raw.scripts };
+  for (const c of raw.cuts) {
+    const [name, shape, sizeMm, state, debone, absorb, release, note] = Array.isArray(c) ? c : [c.name, c.shape, c.sizeMm, c.state, c.debone, c.absorb, c.release, c.note];
+    cuts[name] = { name, shape: shape || "keep", sizeMm: +sizeMm || 0, state: state || "any", debone: !!+debone, absorb: +absorb || 1, release: +release || 1, note };
+  }
+  return { classes, cuts, prepOnly: raw.prepOnly || {}, prepRule: raw.prepRule || {}, classOf: raw.classOf, scripts: raw.scripts, spec: raw.spec || {} };
 }

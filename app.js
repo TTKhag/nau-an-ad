@@ -1,10 +1,10 @@
-// UI wiring for the v6 kitchen. All cooking physics live in sim.js, all judging in judge.js.
+// UI wiring for the v7 kitchen. All cooking physics live in sim.js, all judging in judge.js.
 import * as XLSX from "./vendor/xlsx-0.18.5.mjs";
-import { parseWorkbook, TAGS } from "./parse.js";
-import { readSimWorkbook } from "./simcfg.js";
-import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, FIRE_VN, PHYS } from "./sim.js";
-import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js";
-import { runCases } from "./cases.js";
+import { parseWorkbook, TAGS } from "./parse.js?v=7.0";
+import { readSimWorkbook } from "./simcfg.js?v=7.0";
+import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, itemStats, itemSafe, eggState, FIRE_VN, PHYS } from "./sim.js?v=7.0";
+import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js?v=7.0";
+import { runCases } from "./cases.js?v=7.0";
 
 const $ = (s) => document.querySelector(s);
 const fmt = (x, d = 0) => (x === null || x === undefined || x === "" || Number.isNaN(x) ? "–" : Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d }));
@@ -34,7 +34,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
 };
-const HIST_KEY = "qad6-history";
+const HIST_KEY = "qad7-history";
 
 const state = {
   data: null, cfg: null, dishId: null, mode: "std", refs: {},
@@ -47,7 +47,18 @@ const state = {
 // ---------------------------------------------------------------- helpers on data
 const dish = () => state.data.dishes.find((d) => d.id === state.dishId);
 const refOf = (d = state.dishId) => (state.refs[d] ||= buildRef(state.data, state.cfg, d));
-const unitOf = (ing) => (state.data.dm[ing]?.liquid ? "ml" : "g");
+const specOf = (ing) => state.cfg.spec?.[ing] || null;
+const unitOf = (ing) => (specOf(ing)?.countUse ? specOf(ing).countUnit : state.data.dm[ing]?.liquid ? "ml" : "g");
+const massUnit = (ing) => (state.data.dm[ing]?.liquid ? "ml" : "g");
+/** core temperature and safety of a piece, for display */
+function heatInfo(k, it) {
+  if (!it.geom || it.cls.kind !== "item") return "";
+  const st = itemStats(k, it), parts = [`lõi ${fmt(st.core)}°C`];
+  if (it.cls.model === "trung" && !it.liquidEgg) { const e = eggState(it); parts.push(e.white < 0.9 ? "lòng trắng còn lỏng" : e.yolk < 1 ? "lòng đỏ chưa đông" : "trứng chín"); }
+  if (it.cls.unsafe) parts.push(itemSafe(k, it) ? "đạt an toàn" : `chưa an toàn (cần ${it.cut === "Băm" || it.cut === "Cuốn" || it.ing === "Thịt heo xay" ? 71 : it.cls.Tsafe} °C${it.cls.holdSafe && it.cut !== "Băm" ? `, giữ ${it.cls.holdSafe} phút` : ""})`);
+  return parts.join(" · ");
+}
+const cooks = (c) => c.model && c.model !== "khong";
 const clsOf = (ing) => state.cfg.classes[state.cfg.classOf[ing] || "Gia vị"] || state.cfg.classes["Gia vị"];
 const refBowls = (d = state.dishId) => { const s = state.cfg.scripts[d].find((a) => a[0] === "serve"); return s ? s[4] : 10; };
 
@@ -60,7 +71,12 @@ function describe(a, names = {}) {
   const nm = (id) => (names[id] ? `${names[id]}` : id);
   const u = (ing) => unitOf(ing);
   switch (a[0]) {
-    case "take": return `Lấy ${a[2]}`;
+    case "take": return `Lấy ${a[2]}${a[5] ? ` (cỡ ${a[5]} g mỗi ${unitOf(a[2])})` : ""}`;
+    case "mix": return `Trộn ${(a[2] || []).map(nm).join(", ")} vào ${nm(a[1])}`;
+    case "stir": return `${a[1]}: đảo liên tục`;
+    case "flip": return `${a[1]}: lật mặt`;
+    case "pour": return `Đổ ${a[1]} sang ${a[2]}`;
+    case "cookUntil": return a[2] === "boil" ? `Đun ${a[1]} cho tới khi sôi` : a[2] === "T" ? `Đun ${a[1]} tới ${a[3]} °C` : `Đun tới khi lõi ${nm(a[1])} đạt ${a[3]} °C`;
     case "prep": return `Sơ chế ${nm(a[1])}: ${a[2]}${a[3] ? ` ${a[3]} phút` : ""}`;
     case "marinate": return `Ướp ${nm(a[1])}`;
     case "vessel": return `Đặt ${a[2]} (${a[1]})`;
@@ -73,7 +89,7 @@ function describe(a, names = {}) {
     case "remove": return `Vớt ${nm(a[2])} ra khỏi ${a[1]}`;
     case "empty": return `Đổ bỏ nước và cái trong ${a[1]}`;
     case "discard": return `Bỏ ${nm(a[1])}`;
-    case "serve": return `Dọn ra bát: nền ${nm(a[1])}${a[2]?.length ? ", bày " + a[2].map(nm).join(", ") : ""}`;
+    case "serve": return `Dọn ra bát: nền ${Array.isArray(a[1]) ? a[1].map(nm).join(", ") : nm(a[1])}${a[2]?.length ? ", bày " + a[2].map(nm).join(", ") : ""}`;
     default: return a[0];
   }
 }
@@ -155,7 +171,7 @@ function setMode(m) {
 // ---------------------------------------------------------------- standard recipe mode
 function resetStd() {
   const f = state.std.portions / refBowls();
-  state.std.script = scaleScript(state.cfg.scripts[state.dishId], f).map((a) => JSON.parse(JSON.stringify(a)));
+  state.std.script = scaleScript(state.cfg.scripts[state.dishId], f, state.cfg.spec).map((a) => JSON.parse(JSON.stringify(a)));
   state.std.skip = new Set();
 }
 function numIn(val, onset, opt = {}) {
@@ -170,8 +186,12 @@ function stdEditors(a) {
   const u = (ing) => unitOf(ing);
   const sp = (x) => el("span", { class: "desc", text: x });
   switch (a[0]) {
-    case "take": return [numIn(a[3], (v) => (a[3] = v), { min: 0.1 }), sp(` ${u(a[2])}`)];
-    case "season": return [numIn(a[3], (v) => (a[3] = v)), sp(` ${u(a[2])}`)];
+    case "take": return [numIn(a[3], (v) => (a[3] = v), { min: specOf(a[2])?.countUse ? 0.5 : 0.1, step: specOf(a[2])?.countUse ? 0.5 : "any" }), sp(` ${u(a[2])}`)];
+    case "season": return [numIn(a[3], (v) => (a[3] = v)), sp(` ${clsOf(a[2]).kind === "item" ? u(a[2]) : massUnit(a[2])}`)];
+    case "stir": return [el("select", { class: "in", on: { change: (e) => (a[2] = Number(e.target.value)) } },
+      el("option", { value: 1, text: "Bắt đầu đảo", selected: a[2] === 1 }), el("option", { value: 0, text: "Thôi đảo", selected: a[2] !== 1 }))];
+    case "cookUntil": return a[2] === "boil" ? [sp("tối đa "), numIn(a[4], (v) => (a[4] = v), { min: 1 }), sp(" phút")]
+      : [numIn(a[3], (v) => (a[3] = v), { min: 30 }), sp(" °C, tối đa "), numIn(a[4], (v) => (a[4] = v), { min: 1 }), sp(" phút")];
     case "water": return [numIn(a[2], (v) => (a[2] = v)), sp(" ml")];
     case "prep": return a[3] !== undefined ? [numIn(a[3], (v) => (a[3] = v)), sp(" phút")] : [];
     case "marinate": return [numIn(a[3], (v) => (a[3] = v)), sp(" phút với "), ...a[2].flatMap((x) => [sp(` ${x[0]} `), numIn(x[1], (v) => (x[1] = v)), sp(u(x[0]))])];
@@ -194,8 +214,9 @@ function renderStd() {
     const off = state.std.skip.has(i);
     const r = el("tr", { class: off ? "muted" : "" },
       td(el("input", { type: "checkbox", checked: !off, on: { change: (e) => { e.target.checked ? state.std.skip.delete(i) : state.std.skip.add(i); renderStd(); } } })),
-      td(String(i + 1), "n"), td(off ? "" : `${fmt(t, 1)}′`, "n nowrap"), td(describe(a, names)), td(el("span", { class: "inline" }, stdEditors(a))));
+      td(String(i + 1), "n"), td(off || Number.isNaN(t) ? "" : `${fmt(t, 1)}′`, "n nowrap"), td(describe(a, names)), td(el("span", { class: "inline" }, stdEditors(a))));
     if (!off && a[0] === "cook") t += Number(a[1]);
+    if (!off && a[0] === "cookUntil") t = NaN; // the time depends on the pot: shown after cooking
     return r;
   });
   $("#std-steps").replaceChildren(table(["", "#", "Phút", "Thao tác", "Lượng, lửa, thời gian"], rows, [1, 2]));
@@ -264,15 +285,18 @@ function buyInfo() {
   const n = $("#buy-ing").value.trim(), dm = state.data.dm[n], info = $("#buy-info");
   if (!dm) { info.textContent = n ? "Không có nguyên liệu này trong danh mục." : ""; return; }
   const c = clsOf(n);
-  info.textContent = `${c.name} · đơn vị ${unitOf(n)} · giá ${money(dm.priceG * 1000)} mỗi ${unitOf(n) === "ml" ? "lít" : "kg"}` +
+  const sp = specOf(n);
+  const unitTxt = sp?.countUse ? `đếm theo ${sp.countUnit} (${fmt(sp.avgG)} g, từ ${fmt(sp.minG)} đến ${fmt(sp.maxG)} g; ô Cỡ để chọn khối lượng mỗi ${sp.countUnit})` : `cân theo ${unitOf(n)}`;
+  info.textContent = `${c.name} · ${unitTxt} · bán theo ${sp?.buy || "kg"} · giá ${money(dm.priceG * (sp?.buyQty || 1000) * (sp?.usePart ? sp.yieldE : 1))} mỗi ${sp?.buy || "kg"}` +
+    (sp?.countUse ? ` (${money(dm.priceG * sp.avgG)} mỗi ${sp.countUnit})` : "") + (sp && sp.yieldE < 1 && !sp.usePart ? ` · ăn được khoảng ${pct(sp.yieldE)} sau sơ chế` : "") +
     (c.kind !== "item" ? " · là gia vị/chất lỏng: nêm thẳng vào nồi, dùng để ướp hoặc rắc khi dọn." : "");
 }
 function buy() {
-  const ing = $("#buy-ing").value.trim(), qty = Number($("#buy-qty").value), fresh = Number($("#buy-fresh").value);
+  const ing = $("#buy-ing").value.trim(), qty = Number($("#buy-qty").value), fresh = Number($("#buy-fresh").value), size = Number($("#buy-size").value) || null;
   if (!state.data.dm[ing]) { $("#free-err").textContent = "Chọn nguyên liệu có trong danh mục."; return; }
   if (!(qty > 0)) { $("#free-err").textContent = "Nhập lượng lớn hơn 0."; return; }
   if (!(fresh >= 0 && fresh <= 100)) { $("#free-err").textContent = "Độ tươi từ 0 đến 100."; return; }
-  if (doAct(["take", null, ing, qty, fresh])) $("#buy-qty").value = "";
+  if (doAct(size && specOf(ing)?.countUse ? ["take", null, ing, qty, fresh, size] : ["take", null, ing, qty, fresh])) { $("#buy-qty").value = ""; $("#buy-size").value = ""; }
 }
 
 function vesselOptions(exclude) {
@@ -292,8 +316,8 @@ function itemCard(it) {
   opSel.addEventListener("change", () => (minIn.hidden = opSel.value !== "Ngâm"));
   const vSel = el("select", {}, vesselOptions());
   const mar = state.ui.mar[it.id];
-  const st = [`${fmt(itemMass(k, it))} g`, it.cut !== "Nguyên" ? it.cut : "nguyên miếng",
-    c.cookReq > 0 || c.name === "Gạo" ? `chín ${pct(done)}` : "", it.brown > 0.05 ? `xém ${fmt(it.brown, 1)}` : "",
+  const st = [`${fmt(itemMass(k, it))} g${it.n > 1 ? ` (${it.n} ${specOf(it.ing)?.countUse && it.cut === "Nguyên" ? specOf(it.ing).countUnit : "miếng"})` : ""}`, it.cut !== "Nguyên" ? it.cut : "nguyên miếng",
+    cooks(c) && c.model !== "thit" ? `chín ${pct(done)}` : "", heatInfo(k, it), it.brown > 0.05 ? `xém ${fmt(it.brown, 1)}` : "",
     it.fresh < 100 ? `tươi ${fmt(it.fresh)}` : "", it.ops.filter((o) => !state.cfg.cuts[o]).join(", ")].filter(Boolean).join(" · ");
   return el("div", { class: "item" },
     el("div", { class: "hd" }, el("span", { text: itemLabel(it) }), el("span", { class: "badge", text: c.name })),
@@ -301,6 +325,8 @@ function itemCard(it) {
     el("div", { class: "acts" },
       ops.length ? [opSel, minIn, el("button", { class: "btn small", text: "Làm", on: { click: () => doAct(opSel.value === "Ngâm" ? ["prep", it.id, "Ngâm", Number(minIn.value) || 15] : ["prep", it.id, opSel.value]) } })] : null,
       el("button", { class: "btn ghost small", text: "Ướp", on: { click: () => { state.ui.mar[it.id] = mar ? null : { rows: [["", ""]], min: 30 }; renderBoard(); } } }),
+      boardItems().length > 1 ? (() => { const mSel = el("select", {}, boardItems().filter((x) => x.id !== it.id).map((x) => el("option", { value: x.id, text: itemLabel(x) })));
+        return [mSel, el("button", { class: "btn ghost small", text: "Trộn vào", title: "Trộn nguyên liệu đã chọn vào miếng này (nhân, hỗn hợp)", on: { click: () => doAct(["mix", it.id, [mSel.value]]) } })]; })() : null,
       Object.keys(k.vessels).length ? [vSel, el("button", { class: "btn small", text: "Cho vào", on: { click: () => doAct(["add", vSel.value, it.id]) } })] : null,
       el("button", { class: "btn icon", text: "Bỏ", title: "Bỏ đi", on: { click: () => { if (confirm(`Bỏ ${it.ing}?`)) doAct(["discard", it.id]); } } })),
     mar ? marinateForm(it, mar) : null);
@@ -339,21 +365,26 @@ function vesselCard(v) {
   const sIng = el("input", { list: "dl-season", class: "in", placeholder: "Gia vị, dầu, nước dùng..." });
   const sQty = el("input", { type: "number", class: "num-in in", placeholder: "lượng", min: 0, step: "any" });
   const facts = [`${fmt(s.T)}°C`, s.water > 0.5 ? `nước ${fmt(s.water)} ml` : "khô", s.oil > 0.5 ? `dầu ${fmt(s.oil)} ml` : "",
-    `tổng ${fmt(s.mass)} g`, s.rice ? `gạo chín ${pct(s.rice.gel)}, nhừ ${pct(s.rice.bd)}` : "",
+    `tổng ${fmt(s.mass)} g`, s.boil ? "đang sôi" : "", s.rice ? `gạo chín ${pct(s.rice.gel)}, nhừ ${pct(s.rice.bd)}` : "",
     s.scorch > 0.3 ? `khê ${fmt(s.scorch, 1)}` : "", s.cloud > 0.2 ? `đục ${fmt(s.cloud, 1)}` : "", s.caramel > 0.3 ? `nước màu ${fmt(s.caramel, 1)}` : ""].filter(Boolean).join(" · ");
   const taste = state.ui.taste[v.id];
   return el("div", { class: "vessel" + (v.fire ? " hot" : "") },
     el("div", { class: "hd" }, el("b", { text: v.id }), fire,
       el("button", { class: "btn ghost small", text: v.lid ? "Mở nắp" : "Đậy nắp", on: { click: () => doAct(["lid", v.id, v.lid ? 0 : 1]) } }),
+      el("button", { class: "btn ghost small", text: v.stir ? "Thôi đảo" : "Đảo liên tục", on: { click: () => doAct(["stir", v.id, v.stir ? 0 : 1]) } }),
+      el("button", { class: "btn ghost small", text: "Lật", on: { click: () => doAct(["flip", v.id]) } }),
+      el("button", { class: "btn ghost small", text: "Đun tới khi sôi", title: "Đun cho tới khi sôi (tối đa 60 phút)", on: { click: () => doAct(["cookUntil", v.id, "boil", 0, 60]) } }),
       el("button", { class: "btn ghost small", text: "Nếm", on: { click: () => { state.ui.taste[v.id] = tasteVessel(v.id); renderStove(); } } }),
       el("button", { class: "btn icon", text: "Đổ bỏ", title: "Đổ bỏ nước và mọi thứ trong nồi", on: { click: () => { if (confirm(`Đổ bỏ toàn bộ nước và mọi thứ trong ${v.id}?`)) doAct(["empty", v.id]); } } })),
     el("div", { class: "state", text: facts }),
     s.items.length ? el("ul", {}, s.items.map((x) => { const it = k.items[x.id]; return el("li", {},
-      `${itemLabel(it)} · ${fmt(x.mass)} g` + (it.cls.cookReq > 0 || it.cls.name === "Gạo" ? ` · chín ${pct(x.done)}` : "") + (x.brown > 0.05 ? ` · xém ${fmt(x.brown, 1)}` : "") + " ",
+      `${itemLabel(it)} · ${fmt(x.mass)} g` + (cooks(it.cls) && it.cls.model !== "thit" ? ` · chín ${pct(x.done)}` : "") + (heatInfo(k, it) ? ` · ${heatInfo(k, it)}` : "") + (x.brown > 0.05 ? ` · xém ${fmt(x.brown, 1)}` : "") + " ",
       el("button", { class: "btn icon", text: "Vớt ra", on: { click: () => doAct(["remove", v.id, x.id]) } })); })) : null,
     taste ? el("div", { class: "taste" }, el("span", { class: "desc", text: "Vị nước trong nồi:" }), taste.map((t) => el("span", { class: "badge " + (t.cls || ""), text: `${t.tag} ${t.word}` }))) : null,
     el("div", { class: "acts row wrap-gap" },
       el("span", { class: "inline" }, wIn, el("button", { class: "btn small", text: "Đổ nước", on: { click: () => { const q = Number(wIn.value); if (q > 0) doAct(["water", v.id, q]); } } })),
+      Object.keys(k.vessels).length > 1 ? (() => { const pSel = el("select", {}, vesselOptions(v.id));
+        return el("span", { class: "inline" }, el("button", { class: "btn ghost small", text: "Đổ sang", on: { click: () => doAct(["pour", v.id, pSel.value]) } }), pSel); })() : null,
       el("span", { class: "inline" }, sIng, sQty, el("button", { class: "btn small", text: "Cho vào nồi", on: { click: () => {
         const n = sIng.value.trim(), q = Number(sQty.value);
         if (!state.data.dm[n]) { $("#free-err").textContent = "Chọn gia vị có trong danh mục."; return; }

@@ -1,6 +1,7 @@
 // Judging a dished-up bowl against the reference bowl (model v6). Pure functions.
-import { TAGS } from "./parse.js";
-import { runScript, dishUp, itemMass, PHYS } from "./sim.js";
+const fmt = (x, d = 0) => Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d });
+import { TAGS } from "./parse.js?v=7.0";
+import { runScript, dishUp, itemMass, PHYS } from "./sim.js?v=7.0";
 
 const I_THOM = TAGS.indexOf("Thơm");
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -8,7 +9,7 @@ const sum = (a) => a.reduce((s, x) => s + x, 0);
 export const FUNC_W = { "Cốt lõi": 1, "Nền vị": 0.6, "Gia vị nêm": 0.3, "Hương thơm": 0.3, "Hoàn thiện từng phần": 0.3, "Bổ trợ": 0.3 };
 export const DIM_W = { comp: 0.30, taste: 0.35, texture: 0.25, aroma: 0.10 };
 // judging constants (overridden from the workbook sheet "Tham số mô phỏng")
-export const SIM = { capBland: 45, kDoneCore: 1.5, kRice: 2, capBase: 35, coreMissR: 0.15, capCore: 40, burnCap0: 70, burnCapStep: 15, unsafeDone: 0.85 };
+export const SIM = { capBland: 45, kDoneCore: 1.5, kRice: 2, capBase: 35, coreMissR: 0.15, capCore: 40, burnCap0: 70, burnCapStep: 15, unsafeDone: 0.85, capTex0: 30, capTexK: 0.7 };
 const DIM_VN = { comp: "Thành phần mỗi bát", taste: "Vị", texture: "Kết cấu và độ chín", aroma: "Hương thơm" };
 
 export function roleMapper(data, dishId) {
@@ -25,17 +26,18 @@ export function buildRef(data, cfg, dishId, factor = 1) {
   const core = new Set(roles.filter((r) => r.func === "Cốt lõi").map((r) => r.role));
   const comps = {};
   for (const [role, c] of Object.entries(bowl.comps)) {
-    comps[role] = { mass: c.mass, done: sum(c.parts.map((p) => p.done * p.mass)) / Math.max(1e-9, c.mass), brown: Math.max(...c.parts.map((p) => p.brown)), cls: c.parts[0].cls };
+    comps[role] = { mass: c.mass, ...partAgg(c.parts), brown: Math.max(...c.parts.map((p) => p.brown)), cls: c.parts[0].cls, model: c.parts[0].model };
   }
   return { dishId, script, kitchen: k, bowl, baseMass: bowl.basePer, comps, core, taste: bowl.taste, rice: bowl.rice, cloud: bowl.cloud,
     scorch: bowl.scorch, caramel: bowl.caramel, bought: k.bought, bowls: bowl.bowls, served: k.served };
 }
 
-export function scaleScript(script, f) {
+export function scaleScript(script, f, spec = {}) {
   if (f === 1) return script.map((a) => a.slice());
   return script.map((a) => {
     const b = a.slice();
-    if (["take", "season"].includes(b[0])) b[b[0] === "take" ? 3 : 3] = +(b[3] * f).toFixed(2);
+    if (b[0] === "take" && spec[b[2]]?.countUse) b[3] = Math.max(0.5, Math.round(b[3] * f * 2) / 2); // counted: whole or half units
+    else if (["take", "season"].includes(b[0])) b[3] = +(b[3] * f).toFixed(2);
     if (b[0] === "water") b[2] = +(b[2] * f).toFixed(1);
     if (b[0] === "marinate") b[2] = b[2].map(([i, q]) => [i, +(q * f).toFixed(2)]);
     if (b[0] === "serve") { b[3] = (b[3] || []).map(([i, q]) => [i, +(q * f).toFixed(2)]); b[4] = Math.max(1, Math.round(b[4] * f)); }
@@ -62,6 +64,33 @@ function doneScore(d, dRef, cls) {
   if (x < 0) return 100 * Math.max(0, 1 - Math.max(0, -x - cls.tolU) / Math.log(1.6));
   // overcooking: quality falls fast at first then plateaus (moist heat); the plateau depth depends on the ingredient
   return 100 - (cls.overLoss ?? 70) * (1 - Math.exp(-Math.max(0, x - cls.tolO) / 0.4));
+}
+/** Mass-weighted state of the parts of one role (the least-cooked core counts for meat). */
+export function partAgg(parts) {
+  const m = Math.max(1e-9, sum(parts.map((p) => p.mass))), w = (f) => sum(parts.map((p) => (p[f] ?? 0) * p.mass)) / m;
+  return { done: w("done"), dose: w("dose"), loss: w("loss"), conv: w("conv"), colLevel: w("colLevel"), coreMax: Math.min(...parts.map((p) => p.coreMax ?? 100)),
+    white: w("white"), yolk: w("yolk"), yolkCore: w("yolkCore") };
+}
+/** Meat texture: under-done core, dried out (water squeezed out), tough (connective tissue not yet gelatinised). */
+function meatScore(a, r, cls) {
+  const sUnder = 100 * clamp(1 - Math.max(0, r.coreMax - a.coreMax - cls.tolU) / 12, 0, 1);
+  const sDry = 100 - (cls.overLoss ?? 60) * (1 - Math.exp(-Math.max(0, a.loss - r.loss - cls.tolO) / 0.06));
+  const lvl = Math.max(a.colLevel, r.colLevel);
+  const sTough = 100 * clamp(1 - (lvl * Math.max(0, r.conv - a.conv - 0.10)) / 0.2, 0, 1);
+  const sMush = 100 * clamp(1 - (lvl * Math.max(0, a.conv - r.conv - 0.25)) / 0.6, 0, 1);
+  const s = (sUnder * sDry * sTough * sMush) / 1e6;
+  const why = [];
+  if (sUnder < 99) why.push(`lõi ${fmt(a.coreMax)} °C (chuẩn ${fmt(r.coreMax)} °C)`);
+  if (sDry < 99) why.push(`mất nước ${fmt(a.loss * 100)}% (chuẩn ${fmt(r.loss * 100)}%), khô`);
+  if (sTough < 99) why.push(`gân, mô liên kết mới mềm ${fmt(a.conv * 100)}% (chuẩn ${fmt(r.conv * 100)}%), dai`);
+  if (sMush < 99) why.push(`nhừ quá (${fmt(a.conv * 100)}% so chuẩn ${fmt(r.conv * 100)}%)`);
+  return { s, why: why.join(", ") };
+}
+/** Egg in shell: white and yolk set compared with the reference. */
+function eggScore(a, r) {
+  const dy = Math.abs((a.yolkCore ?? 0) - (r.yolkCore ?? 0)), dw = Math.max(0, (r.white ?? 0) - (a.white ?? 0));
+  const s = 100 * clamp(1 - Math.max(0, dy - 4) / 20, 0, 1) * clamp(1 - dw / 0.5, 0, 1);
+  return { s, why: s < 99 ? `lòng đỏ ${fmt(a.yolkCore)} °C (chuẩn ${fmt(r.yolkCore)} °C)${dw > 0.05 ? ", lòng trắng chưa đông hết" : ""}` : "" };
 }
 const logBand = (r, tol, span) => 100 * Math.max(0, 1 - Math.max(0, Math.abs(Math.log(Math.max(r, 1e-6))) - Math.log(tol)) / Math.log(span));
 
@@ -125,18 +154,25 @@ export function judge(data, cfg, dishId, k, served, ref, opts = {}) {
   for (const [role, rc] of Object.entries(ref.comps)) {
     const ro = roles[role]; const c = bowl.comps[role]; if (!ro || !c || !c.mass) continue;
     const cls = cfg.classes[rc.cls];
-    const d = sum(c.parts.map((p) => p.done * p.mass)) / c.mass, br = Math.max(...c.parts.map((p) => p.brown));
-    let s = doneScore(d, rc.done, cls); if (s === null) continue;
+    const a = partAgg(c.parts), br = Math.max(...c.parts.map((p) => p.brown));
+    let s, why;
+    if (rc.model === "thit") ({ s, why } = meatScore(a, rc, cls));
+    else if (rc.model === "trung" && rc.yolkCore) ({ s, why } = eggScore(a, rc));
+    else {
+      s = doneScore(a.dose, rc.dose, cls); if (s === null) continue;
+      const ratio = rc.dose > 0.2 ? a.dose / rc.dose : null;
+      why = s < 99 ? `độ chín ${ratio === null ? fmt(a.dose, 2) : fmt(ratio * 100) + "% so chuẩn"}` : "";
+    }
     s = Math.max(0, s - Math.max(0, br - rc.brown - 1.5) * 25);
-    const ratio = rc.done > 0.2 ? d / rc.done : null;
     const wt = ro.imp * (FUNC_W[ro.func] ?? 0.3);
     tex.push({ name: role, k: ref.core.has(role) ? SIM.kDoneCore : wt / 10, w: wt, s,
-      text: `${role}: độ chín ${ratio === null ? fmt(d, 2) : fmt(ratio * 100) + "% so chuẩn"}${br > rc.brown + 1.5 ? ", cháy cạnh" : ""}` });
+      text: `${role}: ${why || "đúng độ chín"}${br > rc.brown + 1.5 ? ", cháy cạnh" : ""}` });
   }
   // ---------- gates
   const reasons = [];
   for (const c of Object.values(bowl.comps)) for (const p of c.parts) {
-    if (p.unsafe && p.done < SIM.unsafeDone) reasons.push(`${p.ing} chưa chín (${fmt(p.done * 100)}% độ chín tới).`);
+    if (p.unsafe && !p.safe) reasons.push(p.model === "trung" ? `${p.ing} chưa chín: lòng trắng, lòng đỏ chưa đông (USDA: nấu tới khi đông cứng).`
+      : `${p.ing} chưa đạt nhiệt độ an toàn: lõi cao nhất ${fmt(p.coreMax)} °C, cần ${fmt(p.Tsafe)} °C${p.holdSafe ? ` giữ ${p.holdSafe} phút` : ""} (USDA FSIS).`);
     if (p.brown > PHYS.charBrown) reasons.push(`${p.ing} bị cháy khét.`);
     if ((p.fresh ?? 100) < P.thrK) reasons.push(`${p.ing} đã hết hạn.`);
   }
@@ -176,6 +212,10 @@ export function judge(data, cfg, dishId, k, served, ref, opts = {}) {
   if (baseFail) total = Math.min(total, SIM.capBase);
   if (missingCore.length) total = Math.min(total, SIM.capCore);
   if (sigUnder.length) total = Math.min(total, SIM.capBland);
+  // a badly cooked main protein (tough, dry, mushy) drags the whole dish down more than its 25 % texture weight
+  const coreTex = tex.filter((t) => ref.core.has(t.name) && !t.base);
+  const coreTexMin = coreTex.length ? Math.min(...coreTex.map((t) => t.s)) : 100;
+  if (coreTexMin < 100) total = Math.min(total, SIM.capTex0 + SIM.capTexK * coreTexMin);
   // a scorched main ingredient tastes burnt whatever else is right: cap 70 at the burn threshold, falling 15 per brown step
   let burnCap = 100;
   for (const [role, c] of Object.entries(bowl.comps)) if (ref.core.has(role)) for (const p of c.parts)
