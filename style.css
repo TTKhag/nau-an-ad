@@ -134,3 +134,4 @@ label.chip { display: inline-flex; gap: 4px; align-items: center; }
 .ok-row td { background: #f2faf4; } .bad-row td { background: #fff4f4; }
 @media (max-width: 1000px) { .kitchen { grid-template-columns: 1fr 1fr; } .panel.wide { grid-column: 1 / -1; } }
 @media (max-width: 640px) { .kitchen { grid-template-columns: 1fr; } .dim { grid-template-columns: 110px 1fr 48px; } }
+[hidden] { display: none !important; }
