@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bếp thử Quán Âm Dương</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css?v=1">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>Bếp thử Quán Âm Dương</h1>
+      <p class="sub">Nạp file công thức, chọn món, chuẩn bị nguyên liệu, chỉnh lửa và thời gian, nêm nếm như nấu thật rồi xem nồi đó ra bao nhiêu phần, ngon tới đâu, tốn bao nhiêu.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 1. Data -->
+    <section class="card" id="sec-data">
+      <h2><span class="num">1</span> Nạp công thức</h2>
+      <div class="row wrap-gap">
+        <label class="btn file">Chọn file Excel (.xlsx)
+          <input type="file" id="file" accept=".xlsx,.xlsm" hidden>
+        </label>
+        <button class="btn ghost" id="btn-default">Dùng file mặc định</button>
+        <label class="inline">Ngày hiện tại trong game
+          <input type="number" id="today" min="0" step="1" class="num-in">
+        </label>
+      </div>
+      <p id="data-status" class="muted">Đang nạp file mặc định...</p>
+      <details id="checks" hidden>
+        <summary>Kiểm tra dữ liệu</summary>
+        <ul id="check-list" class="checks"></ul>
+      </details>
+    </section>
+
+    <!-- 2. Dish -->
+    <section class="card" id="sec-dish" hidden>
+      <h2><span class="num">2</span> Chọn món để nấu</h2>
+      <div id="dish-grid" class="dish-grid"></div>
+    </section>
+
+    <!-- 3. Ingredients -->
+    <section class="card" id="sec-prep" hidden>
+      <h2><span class="num">3</span> Chuẩn bị nguyên liệu: <span id="prep-title"></span></h2>
+      <p id="dish-desc" class="muted"></p>
+      <div class="row wrap-gap">
+        <label class="inline">Nấu cho bao nhiêu người
+          <input type="number" id="portions" min="1" step="1" class="num-in">
+        </label>
+        <button class="btn ghost" id="btn-fill">Điền theo công thức chuẩn</button>
+        <button class="btn ghost" id="btn-clear">Xóa hết nguyên liệu</button>
+      </div>
+      <p class="hint">Mỗi vai trò là một phần của món. Vai trò <b>Bắt buộc</b> quyết định số phần nấu được. Có thể đổi sang nguyên liệu thay thế (điểm tương thích thấp hơn 10 sẽ bị trừ), thêm dòng, chọn lô trong kho để tính độ tươi, và chọn bước cho vào nồi.</p>
+      <div id="role-tables"></div>
+      <h3>Nguyên liệu thêm ngoài công thức</h3>
+      <p class="hint">Mọi nguyên liệu không thuộc vai trò nào. Điểm tương thích là "món này có hay thêm thứ đó không"; vị thật của nó vẫn được chấm trong hồ sơ vị, nên ít thì trung tính, nhiều thì bị trừ.</p>
+      <div id="extra-table"></div>
+      <button class="btn ghost small" id="btn-add-extra">+ Thêm nguyên liệu ngoài công thức</button>
+      <datalist id="ing-list"></datalist>
+    </section>
+
+    <!-- 4. Process -->
+    <section class="card" id="sec-proc" hidden>
+      <h2><span class="num">4</span> Nấu: lửa, thời gian, nêm nếm</h2>
+      <p class="hint">Để nguyên là làm đúng chuẩn. Nước không nóng quá 100 °C. Ở mỗi mốc nếm, bấm <b>Nếm thử</b> để biết vị lúc đó và dự báo khi xong; bấm <b>Nêm theo gợi ý</b> để thêm gia vị đúng vào bước đang nấu.</p>
+      <div id="proc-table"></div>
+    </section>
+
+    <!-- 5. Sell -->
+    <section class="card" id="sec-sell" hidden>
+      <h2><span class="num">5</span> Bán</h2>
+      <div class="row wrap-gap">
+        <label class="inline">Số phần muốn bán tối đa (trống = bán hết)
+          <input type="number" id="target" min="1" step="1" class="num-in">
+        </label>
+        <label class="inline">Giá bán (trống = giá thị trường)
+          <input type="number" id="price" min="0" step="1000" class="num-in wide">
+        </label>
+        <label class="inline">Lượng khách quan tâm món đêm nay
+          <input type="number" id="traffic" min="0" step="1" class="num-in">
+        </label>
+      </div>
+      <div class="row wrap-gap">
+        <button class="btn primary big" id="btn-cook">Nấu</button>
+        <span id="cook-msg" class="muted"></span>
+      </div>
+    </section>
+
+    <!-- 6. Result -->
+    <section class="card" id="sec-result" hidden>
+      <h2><span class="num">6</span> Kết quả nồi</h2>
+      <div id="hero" class="hero"></div>
+      <div class="row wrap-gap">
+        <button class="btn ghost" id="btn-export">Tải kết quả (.xlsx)</button>
+        <button class="btn ghost" id="btn-save">Lưu vào lịch sử</button>
+      </div>
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <div id="tab-body"></div>
+    </section>
+
+    <section class="card" id="sec-history" hidden>
+      <h2>Lịch sử các lần nấu</h2>
+      <div id="history"></div>
+      <button class="btn ghost small" id="btn-clear-history">Xóa lịch sử</button>
+    </section>
+  </main>
+  <footer class="wrap muted small-text">Bộ tính chạy hoàn toàn trên trình duyệt, theo đúng công thức của sheet "Tính độ ngon". Số liệu là ước lượng để cân bằng game.</footer>
+  <script type="module" src="./app.js?v=1"></script>
+</body>
+</html>
