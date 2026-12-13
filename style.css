@@ -164,3 +164,14 @@ body[data-app="day"] .kitchen-only { display: none !important; }
 @media (max-width: 860px) { .day-grid { grid-template-columns: 1fr; } }
 .kitchen .picker .chips select { width: 100%; }
 .pick-wrap { margin-bottom: 8px; }
+
+/* v8: free day, cupboards by category */
+.day-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.day-tabs { margin: 4px 0 10px; } .day-tabs .chip { font-size: 15px; padding: 5px 14px; }
+.chip:disabled { opacity: .45; cursor: not-allowed; }
+.zone-stat { text-align: left; cursor: pointer; font: inherit; color: inherit; border: 1px solid var(--line); }
+.zone-stat.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.cat-sec { margin: 6px 0; } .cat-sec > summary { cursor: pointer; padding: 3px 0; }
+td.small, .small { font-size: 12px; }
+select.small { padding: 2px 4px; font-size: 12.5px; }
+tr.bad td { color: var(--bad); }

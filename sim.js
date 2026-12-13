@@ -1,8 +1,8 @@
 // Kitchen simulator (model v7). Pure state machine, no DOM.
 // Items are groups of identical pieces (n pieces of mp kg). Each group carries a temperature field across one piece
 // (thermo.js). Vessels keep an energy balance: burner power in, heat to the food and losses out, boiling water evaporates.
-import { TAGS } from "./parse.js?v=7.1";
-import { makeGeom, makeField, conduct, fieldStats, volFracAbove, valueAt, cellVolumes, flip, lossEq, collagenRate, doseRate } from "./thermo.js?v=7.1";
+import { TAGS } from "./parse.js?v=8.0";
+import { makeGeom, makeField, conduct, fieldStats, volFracAbove, valueAt, cellVolumes, flip, lossEq, collagenRate, doseRate } from "./thermo.js?v=8.0";
 
 const NT = TAGS.length, I_THOM = TAGS.indexOf("Thơm"), I_NGOT = TAGS.indexOf("Ngọt"), I_UMAMI = TAGS.indexOf("Umami"),
   I_NONG = TAGS.indexOf("Nồng/Tanh"), I_DANG = TAGS.indexOf("Đắng"), I_BEO = TAGS.indexOf("Béo");
@@ -595,7 +595,8 @@ export function runScript(data, cfg, script, opts = {}) {
   if (opts.roleOf) k.roleOf = opts.roleOf;
   for (const a of script) {
     const fr = a[0] === "take" ? opts.fresh?.[a[1]] ?? opts.freshIng?.[a[2]] : undefined; // by alias, or by ingredient (stock lots)
-    if (fr !== undefined) act(k, [a[0], a[1], a[2], a[3], fr, ...a.slice(5)]);
+    const t0 = a[0] === "take" ? opts.T0Ing?.[a[2]] : undefined; // starting temperature of stock lots (fridge, room, frozen)
+    if (fr !== undefined || t0 !== undefined) act(k, [a[0], a[1], a[2], a[3], fr ?? a[4] ?? 100, a[5] ?? null, t0 ?? a[6] ?? null]);
     else act(k, a);
   }
   return k;

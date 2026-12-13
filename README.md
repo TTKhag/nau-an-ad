@@ -1,21 +1,25 @@
-# Bếp thử Quán Âm Dương v7.1
+# Bếp thử Quán Âm Dương v8
 
 Trang web tĩnh có hai phần, chuyển bằng hai thẻ ngay dưới mục Nạp công thức:
 
 - **Bếp thử**: nấu thử 34 món theo mô hình v7, xem độ ngon, số bát, chi phí, lợi nhuận.
-- **Quán một ngày** (mới ở v7.1): chơi trọn vòng một ngày, nhiều ngày liền: đi chợ, cất kho và tủ lạnh, nấu, đi bán cho khách người và khách ma, tổng kết.
+- **Quán một ngày**: chơi nhiều ngày liền: siêu thị, tủ khô, ngăn mát, ngăn đông, nấu, đi bán cho khách người và khách ma, tổng kết.
 
-## Quán một ngày
+Thêm trang **Sơ đồ cơ sở dữ liệu** (`csdl/`): sơ đồ quan hệ 33 bảng, `schema.sql` (MySQL 8 / MariaDB) và `seed.sql` (dữ liệu danh mục sinh từ workbook).
 
-1. **Đi chợ** (4-12 giờ): chọn giờ ra chợ. Giá mỗi nguyên liệu đổi theo ngày (rau dao động mạnh hơn thịt, gạo). Đi trễ hàng còn ít và kém tươi; từ 10 giờ hàng tươi bán xả rẻ hơn. Mua theo đơn vị bán thật (con, bó, kg lẻ 0,1, hộp, chai...). Ô "Lên danh sách theo món" tính lượng cần cho số mẻ chọn, trừ hàng đang có, và mua đủ bằng một nút.
-2. **Cất đồ**: kho khô, ngăn mát, ngăn đông có sức chứa theo lít. Mỗi lô già đi theo hạn của nơi đang cất. Thịt, cá, trứng, đậu hũ để ngoài tủ quá 2 giờ (1 giờ khi trên 32 °C) phải bỏ (USDA). Rau lá cho vào ngăn đông bị giới hạn độ tươi. Có nút cất tự động.
-3. **Nấu** (từ 13 giờ, 2 họng bếp): nấu nửa mẻ hoặc một mẻ chuẩn, lấy lô sắp hết hạn trước, độ tươi của lô vào thẳng mô phỏng bếp. Muốn nấu theo cách riêng: nấu ở Bếp thử rồi bấm "Đưa mẻ này vào quầy" (trừ nguyên liệu trong kho). Món thừa hôm trước hâm lại được (trừ điểm).
-4. **Đi bán** (18-2 giờ): đặt giá từng mẻ. Khách người và khách ma tới theo giờ, mỗi khách có mức sẵn sàng trả riêng, chọn món theo độ hút khách và khẩu vị; một người dọn món nên đông quá khách bỏ về. Khách ma trả tiền âm.
-5. **Tổng kết**: doanh thu, giá vốn, hao hụt, lợi nhuận, danh tiếng; chọn cất hay bỏ món thừa; sang ngày sau.
+## Quán một ngày (v8)
 
-Tiến trình tự lưu trong trình duyệt. Có nút tải và nạp tiến trình dạng .json. Cùng "hạt giống" thì cùng giá chợ và cùng dòng khách, để so hai cách chơi.
+- **Ban ngày tự do** (6 giờ tới 18 giờ): ra siêu thị, về nhà, cất tủ, rã đông, nấu, theo thứ tự tùy ý, đi siêu thị nhiều lần (đang nấu thiếu gia vị thì đi mua). Mỗi lần đi 15 phút mỗi chiều cộng 15 phút lựa hàng. Nút "Chờ" cho thời gian trôi (đợi rã đông).
+- **Siêu thị kiểu Bách hóa XANH** (6:00-21:30): hàng đóng gói có mã; kệ bày nhiều lô theo NSX, mỗi lô có HSD. Từ 16 giờ thịt, cá, rau giảm 20 %, từ 19 giờ giảm 40 %; gói sắp tới HSD giảm 30 %. Mỗi gói mua về có mã gói riêng.
+- **Bốn nơi cất**: bàn bếp (để ngoài), tủ khô, ngăn mát, ngăn đông; thêm thau ngâm nước để rã đông. Đồ mới mua nằm trên bàn bếp; cất vào tủ thì rời khỏi bàn. Mỗi tủ có sức chứa, hiển thị theo danh mục.
+- **Độ tươi từng gói**: mỗi nguyên liệu một hạn ở mỗi nơi cất; một đêm trong tủ là một ngày. Ngày tuổi = hôm nay − NSX.
+- **Đông lạnh**: mới cho vào ngăn đông thì chưa đông, qua đêm mới đông cứng (phương trình Plank); rã đông ngăn mát khoảng một ngày, ngâm nước khoảng 1-2 giờ, lò vi sóng vài phút. Nấu đồ chưa rã đông thì bên trong lâu chín.
+- **Đồ hư vẫn nấu được**: điểm giảm, mỗi phần có khả năng làm người ăn ngộ độc (khách người đòi lại tiền, danh tiếng giảm).
+- **Đi bán, tổng kết** như trước; món nấu xong giữ nóng tới lúc bán bị trừ điểm theo giờ.
 
-Mọi tham số của phần này ở sheet **Tham số quán**; yêu cầu FR/BR ở sheet **Thiết kế quán một ngày**; kết quả 24 kiểm thử ở sheet **Kiểm thử quán một ngày**.
+Tiến trình tự lưu trong trình duyệt; tải và nạp được dạng .json (tệp của bản 7.1 không dùng được).
+
+Tham số ở sheet **Tham số quán**; yêu cầu FR/BR ở sheet **Thiết kế quán một ngày**; kết quả kiểm thử ở sheet **Kiểm thử quán một ngày**.
 
 ## Chọn nguyên liệu theo danh mục
 
@@ -80,6 +84,8 @@ Thư viện đọc Excel (SheetJS 0.18.5) nằm sẵn trong `vendor/`, không c�
 | `day.js` | Vòng một ngày: chợ, kho, tủ lạnh, nấu từ kho, khách, bán, tổng kết (không đụng DOM) |
 | `dayui.js` | Giao diện Quán một ngày |
 | `picker.js` | Bộ chọn nguyên liệu theo danh mục và nhóm con |
+| `csdl/` | Sơ đồ cơ sở dữ liệu, schema.sql, seed.sql |
+| `vendor/mermaid-11.4.1.min.js` | Vẽ sơ đồ (MIT), để sẵn cho mạng nội bộ |
 | `parse.js` | Đọc các sheet dữ liệu món, nguyên liệu, tham số |
 | `simcfg.js`, `cfgload.js` | Đọc các sheet v7 thành cấu hình mô phỏng |
 | `cases.js` | Bộ kiểm thử nấu lệch |

@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sơ đồ cơ sở dữ liệu Quán Âm Dương</title>
+  <link rel="stylesheet" href="../style.css?v=8.0">
+  <style>
+    .er { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; overflow-x: auto; }
+    .er svg { max-width: none !important; height: auto; }
+    .tbl-wrap td, .tbl-wrap th { vertical-align: top; }
+    code { background: #f3ece2; padding: 1px 4px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <header class="top"><div class="wrap"><h1>Sơ đồ cơ sở dữ liệu <span class="ver">v1</span></h1>
+    <p>33 bảng, chuẩn hóa dạng 3NF, khóa chính, khóa ngoại, ràng buộc kiểm tra. MySQL 8 / MariaDB 10.6+. <a href="../" style="color:#fbeee0">← Về Bếp thử</a></p></div></header>
+  <main class="wrap">
+    <section class="card">
+      <h2>Tải về</h2>
+      <p><a class="btn" href="schema.sql" download>schema.sql (tạo bảng)</a> <a class="btn ghost" href="seed.sql" download>seed.sql (dữ liệu danh mục từ workbook)</a></p>
+      <p class="desc">Chạy: <code>mysql -u root qad &lt; schema.sql</code> rồi <code>mysql -u root qad &lt; seed.sql</code>. Đã chạy thử trên MariaDB 10.11: 33 bảng, 54 khóa ngoại; nạp 256 nguyên liệu, 254 hàng đóng gói, 1.536 hạn theo nơi cất, 34 món, 423 dòng định lượng, 1.914 bước kịch bản chuẩn. Địa điểm, nhân vật trong seed là dữ liệu mẫu.</p>
+      <p class="desc">Ký hiệu quan hệ: <code>||--o{</code> một - nhiều (bên nhiều có thể 0), <code>||--|{</code> một - nhiều (ít nhất 1), <code>|o--o{</code> bên một có thể trống (khóa ngoại cho phép NULL). PK khóa chính, FK khóa ngoại, UK khóa duy nhất.</p>
+    </section>
+
+    <section class="card"><h2>A. Danh mục và nguyên liệu</h2>
+      <p class="desc">14 danh mục → nhóm con → nguyên liệu. Mỗi nguyên liệu thuộc một nhóm nấu (tính chất nhiệt, nhiệt độ an toàn) và một nhóm độ tươi (β, trần sau đông). Hạn theo từng nơi cất là bảng riêng (một nguyên liệu, nhiều nơi) thay vì nhiều cột, để thêm nơi cất mới không phải sửa bảng.</p>
+      <pre class="mermaid er">
+erDiagram
+  category ||--|{ subcategory : "gồm"
+  subcategory ||--|{ ingredient : "gồm"
+  cook_group |o--o{ ingredient : "nhóm nấu"
+  freshness_group ||--o{ ingredient : "nhóm độ tươi"
+  unit ||--o{ ingredient : "đơn vị dùng"
+  ingredient ||--|{ ingredient_shelf_life : "hạn mỗi nơi"
+  storage_type ||--o{ ingredient_shelf_life : "nơi cất"
+  category {
+    smallint id PK
+    char code UK "TH, HS, RL"
+    varchar name UK
+    smallint sort_order
+  }
+  subcategory {
+    int id PK
+    smallint category_id FK
+    varchar name "UK cùng category"
+  }
+  ingredient {
+    int id PK
+    varchar code UK "TH001"
+    varchar name UK
+    int subcategory_id FK
+    smallint cook_group_id FK
+    smallint freshness_group_id FK
+    smallint use_unit_id FK
+    decimal thickness_mm
+    decimal water_frac
+    tinyint rarity "1-5"
+    decimal base_price_per_g
+  }
+  cook_group {
+    smallint id PK
+    varchar name UK
+    decimal rho
+    decimal cp
+    decimal k
+    decimal t_safe
+  }
+  freshness_group {
+    smallint id PK
+    varchar name UK
+    decimal beta
+    decimal freeze_cap
+    boolean perishable
+  }
+  unit {
+    smallint id PK
+    varchar code UK
+    boolean is_mass
+  }
+  storage_type {
+    tinyint id PK
+    varchar code UK "ngoai kho mat dong nuoc tui"
+    decimal temp_c
+    decimal h_w_m2k
+    boolean is_cold
+  }
+  ingredient_shelf_life {
+    int ingredient_id PK,FK
+    tinyint storage_type_id PK,FK
+    decimal shelf_days
+  }
+      </pre>
+    </section>
+
+    <section class="card"><h2>B. Địa điểm, siêu thị, hàng đóng gói, lô trên kệ</h2>
+      <p class="desc">Mỗi địa điểm bán có siêu thị gần đó. Hàng (product, mã SKU) là một nguyên liệu đóng gói (khay 300 g, bó 400 g), có nơi bảo quản và số ngày hạn ghi trên nhãn. Mỗi ngày, mỗi siêu thị bày các lô theo NSX (shelf_lot) cho từng lượt chơi.</p>
+      <pre class="mermaid er">
+erDiagram
+  region ||--o{ location : "thuộc vùng"
+  location ||--|{ store : "siêu thị gần"
+  ingredient ||--o{ product : "đóng gói thành"
+  unit ||--o{ product : "đơn vị gói"
+  storage_type ||--o{ product : "nhãn bảo quản"
+  store ||--o{ store_product : "bán"
+  product ||--o{ store_product : "được bán ở"
+  store ||--o{ shelf_lot : "bày"
+  product ||--o{ shelf_lot : "lô của"
+  game ||--o{ shelf_lot : "trong lượt chơi"
+  region {
+    smallint id PK
+    varchar name UK
+  }
+  location {
+    int id PK
+    varchar code UK
+    varchar name
+    smallint region_id FK
+    decimal rent_per_day
+    decimal sell_open_h
+    decimal sell_close_h
+  }
+  store {
+    int id PK
+    int location_id FK
+    varchar name
+    enum store_kind
+    decimal open_h
+    decimal close_h
+    decimal evening_factor
+    decimal night_factor
+  }
+  product {
+    int id PK
+    varchar sku UK
+    int ingredient_id FK
+    smallint pack_unit_id FK
+    decimal pack_g
+    boolean sold_by_weight
+    tinyint label_storage_id FK
+    smallint label_shelf_days
+    decimal base_price
+  }
+  store_product {
+    int store_id PK,FK
+    int product_id PK,FK
+    decimal daily_stock_units
+    decimal price_sigma
+  }
+  shelf_lot {
+    bigint id PK
+    bigint game_id FK
+    int store_id FK
+    int product_id FK
+    int game_day
+    int mfg_day "NSX"
+    int exp_day "HSD"
+    decimal price_factor
+    decimal units_open
+    decimal units_bought
+  }
+      </pre>
+    </section>
+
+    <section class="card"><h2>C. Món ăn, món đặc trưng của địa điểm, nhân vật</h2>
+      <p class="desc">Món có định lượng (dish_ingredient) và kịch bản chuẩn (recipe_step). Địa điểm và món là quan hệ nhiều - nhiều qua location_dish (món đặc trưng, hệ số cầu). Mỗi địa điểm có nhân vật riêng (game_character): loại (người, ma), tên, giới tính, tạo hình (asset), tính cách, giờ hay ghé, khẩu vị riêng theo món.</p>
+      <pre class="mermaid er">
+erDiagram
+  dish ||--|{ dish_ingredient : "định lượng"
+  ingredient ||--o{ dish_ingredient : "dùng trong"
+  dish ||--|{ recipe_step : "kịch bản chuẩn"
+  ingredient |o--o{ recipe_step : "bước dùng"
+  location ||--o{ location_dish : "món đặc trưng"
+  dish ||--o{ location_dish : "đặc trưng ở"
+  location ||--o{ game_character : "có nhân vật"
+  character_type ||--o{ game_character : "loại"
+  currency ||--o{ character_type : "trả bằng"
+  asset |o--o{ game_character : "tạo hình, chân dung"
+  game_character ||--o{ character_dish_pref : "khẩu vị"
+  dish ||--o{ character_dish_pref : "được thích"
+  dish {
+    int id PK
+    varchar code UK "M01"
+    varchar name
+    varchar dish_group
+    varchar cook_method
+    varchar meal_role
+    enum audience "nguoi ma ca_hai"
+    boolean needs_base
+    decimal ref_price
+  }
+  dish_ingredient {
+    int dish_id PK,FK
+    int ingredient_id PK,FK
+    decimal qty_g
+    varchar role
+  }
+  recipe_step {
+    bigint id PK
+    int dish_id FK
+    smallint step_no "UK cùng dish"
+    varchar action
+    int ingredient_id FK
+    json params
+  }
+  location_dish {
+    int location_id PK,FK
+    int dish_id PK,FK
+    boolean is_signature
+    decimal demand_factor
+  }
+  game_character {
+    int id PK
+    varchar code UK
+    int location_id FK
+    tinyint character_type_id FK
+    varchar name
+    enum gender "nam nu khac"
+    varchar age_look
+    int sprite_id FK
+    int portrait_id FK
+    varchar personality
+    text backstory
+    decimal visit_prob
+    decimal wtp_factor
+  }
+  character_type {
+    tinyint id PK
+    varchar code UK "nguoi ma"
+    tinyint currency_id FK
+    decimal patience_min
+  }
+  currency {
+    tinyint id PK
+    varchar code UK "VND AMTE"
+  }
+  asset {
+    int id PK
+    enum kind
+    varchar path UK
+  }
+  character_dish_pref {
+    int character_id PK,FK
+    int dish_id PK,FK
+    decimal weight
+  }
+      </pre>
+    </section>
+
+    <section class="card"><h2>D. Lượt chơi: tủ, gói hàng, mẻ nấu, khách, bán, tổng kết</h2>
+      <p class="desc">Một người chơi có nhiều lượt chơi (game). Mỗi lượt chơi có các tủ (game_storage). Gói hàng (package) mua từ một lô trên kệ, đang ở một tủ (NULL khi còn trong túi), mang trạng thái A (phần hạn đã dùng), tỷ lệ băng, nhiệt độ lõi, giờ ngoài tủ. Mỗi lần chuyển, dùng, bỏ ghi vào package_move. Mẻ nấu ghi gói nào đã dùng (batch_package) để truy ra gói hư gây ngộ độc. Lượt khách (visit) gắn nhân vật hoặc khách vãng lai; món bán ghi ở sale_item.</p>
+      <pre class="mermaid er">
+erDiagram
+  player ||--o{ game : "chơi"
+  location ||--o{ game : "mở quán ở"
+  store |o--o{ game : "đang ở siêu thị"
+  game ||--|{ game_storage : "tủ"
+  storage_type ||--o{ game_storage : "loại tủ"
+  game ||--o{ package : "có gói"
+  product ||--o{ package : "là hàng"
+  shelf_lot |o--o{ package : "mua từ lô"
+  game_storage |o--o{ package : "đang cất"
+  package ||--o{ package_move : "xuất nhập"
+  game ||--o{ batch : "nấu"
+  dish ||--o{ batch : "món"
+  batch ||--|{ batch_package : "dùng gói"
+  package ||--o{ batch_package : "được dùng"
+  game ||--o{ visit : "khách"
+  character_type ||--o{ visit : "loại khách"
+  game_character |o--o{ visit : "nhân vật"
+  visit ||--o{ sale_item : "món đã bán"
+  batch ||--o{ sale_item : "từ mẻ"
+  currency ||--o{ sale_item : "trả bằng"
+  game ||--o{ day_summary : "tổng kết ngày"
+  player {
+    bigint id PK
+    varchar device_uid UK
+    varchar display_name
+  }
+  game {
+    bigint id PK
+    bigint player_id FK
+    int location_id FK
+    int seed
+    int game_day
+    decimal game_hour
+    enum phase
+    int at_store_id FK
+    decimal cash
+    decimal am_te
+    decimal rep_human
+    decimal rep_ghost
+  }
+  game_storage {
+    bigint id PK
+    bigint game_id FK
+    tinyint storage_type_id FK "UK cùng game"
+    decimal capacity_l
+  }
+  package {
+    bigint id PK
+    bigint game_id FK
+    varchar code "UK cùng game"
+    int product_id FK
+    bigint shelf_lot_id FK
+    bigint game_storage_id FK
+    int mfg_day
+    int exp_day
+    decimal grams_left
+    decimal cost
+    decimal share_used "A"
+    decimal ice_frac
+    decimal core_temp_c
+    tinyint freeze_cycles
+    decimal hours_out
+    enum status
+  }
+  package_move {
+    bigint id PK
+    bigint package_id FK
+    int game_day
+    decimal game_hour
+    bigint from_storage_id FK
+    bigint to_storage_id FK
+    enum reason
+    decimal grams
+  }
+  batch {
+    bigint id PK
+    bigint game_id FK
+    int dish_id FK
+    int game_day
+    decimal ready_h
+    smallint portions
+    smallint portions_left
+    decimal score
+    decimal risk
+    decimal price
+    bigint storage_id FK
+  }
+  batch_package {
+    bigint batch_id PK,FK
+    bigint package_id PK,FK
+    decimal grams_used
+    decimal freshness
+    decimal start_temp_c
+  }
+  visit {
+    bigint id PK
+    bigint game_id FK
+    int game_day
+    decimal arrive_h
+    tinyint character_type_id FK
+    int character_id FK
+    enum outcome
+    boolean sick
+  }
+  sale_item {
+    bigint id PK
+    bigint visit_id FK
+    bigint batch_id FK
+    decimal price
+    tinyint currency_id FK
+    boolean refunded
+  }
+  day_summary {
+    bigint game_id PK,FK
+    int game_day PK
+    decimal revenue
+    decimal am_te
+    decimal cogs
+    decimal waste
+    decimal refund
+    decimal profit "tính sẵn"
+  }
+      </pre>
+    </section>
+
+    <section class="card"><h2>Quy tắc dữ liệu chính</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Mã</th><th>Quy tắc</th><th>Cài đặt</th></tr></thead><tbody>
+        <tr><td>DB-01</td><td>Mã nghiệp vụ duy nhất: mã danh mục, mã nguyên liệu (TH001), mã hàng (SKU), mã món (M01), mã nhân vật, mã gói trong một lượt chơi.</td><td>UNIQUE KEY</td></tr>
+        <tr><td>DB-02</td><td>Tên tiếng Việt khác dấu là khác nhau (bó / bộ).</td><td>COLLATE utf8mb4_bin trên cột tên làm khóa duy nhất</td></tr>
+        <tr><td>DB-03</td><td>HSD không trước NSX; khối lượng còn không âm, không quá ban đầu; tỷ lệ băng 0-1; độ hiếm 1-5; giờ đóng sau giờ mở.</td><td>CHECK</td></tr>
+        <tr><td>DB-04</td><td>Xóa một lượt chơi xóa luôn tủ, gói, mẻ, khách, tổng kết của lượt đó; không xóa được nguyên liệu, món, hàng đang được tham chiếu.</td><td>ON DELETE CASCADE từ game; mặc định RESTRICT ở danh mục</td></tr>
+        <tr><td>DB-05</td><td>Lợi nhuận ngày luôn bằng doanh thu − giá vốn − hao hụt.</td><td>Cột tính sẵn (STORED)</td></tr>
+        <tr><td>DB-06</td><td>Truy xuất an toàn thực phẩm: từ khách ngộ độc → món đã bán → mẻ → các gói đã dùng → lô trên kệ, NSX, HSD.</td><td>sale_item → batch → batch_package → package → shelf_lot</td></tr>
+        <tr><td>DB-07</td><td>Không lưu thông tin cá nhân người chơi; chỉ mã thiết bị hoặc tài khoản.</td><td>player.device_uid</td></tr>
+      </tbody></table></div>
+    </section>
+  </main>
+  <script src="../vendor/mermaid-11.4.1.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: "neutral", er: { useMaxWidth: false }, securityLevel: "strict" });</script>
+</body>
+</html>

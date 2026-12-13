@@ -1,7 +1,7 @@
 // Judging a dished-up bowl against the reference bowl (model v6). Pure functions.
 const fmt = (x, d = 0) => Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d });
-import { TAGS } from "./parse.js?v=7.1";
-import { runScript, dishUp, itemMass, PHYS } from "./sim.js?v=7.1";
+import { TAGS } from "./parse.js?v=8.0";
+import { runScript, dishUp, itemMass, PHYS } from "./sim.js?v=8.0";
 
 const I_THOM = TAGS.indexOf("Thơm");
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -174,7 +174,8 @@ export function judge(data, cfg, dishId, k, served, ref, opts = {}) {
     if (p.unsafe && !p.safe) reasons.push(p.model === "trung" ? `${p.ing} chưa chín: lòng trắng, lòng đỏ chưa đông (USDA: nấu tới khi đông cứng).`
       : `${p.ing} chưa đạt nhiệt độ an toàn: lõi cao nhất ${fmt(p.coreMax)} °C, cần ${fmt(p.Tsafe)} °C${p.holdSafe ? ` giữ ${p.holdSafe} phút` : ""} (USDA FSIS).`);
     if (p.brown > PHYS.charBrown) reasons.push(`${p.ing} bị cháy khét.`);
-    if ((p.fresh ?? 100) < P.thrK) reasons.push(`${p.ing} đã hết hạn.`);
+    // spoiled food can still be cooked (score drops through QF below; the night shop adds the risk to the eater); only rotten food (F < 10) is inedible
+    if ((p.fresh ?? 100) < P.thrK / 4) reasons.push(`${p.ing} đã hư thối.`);
   }
   if (bowl.scorch > 6) reasons.push("Cháy khét đáy nồi.");
   if (bowl.caramel > 7) reasons.push("Nước màu khét.");

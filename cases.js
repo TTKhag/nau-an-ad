@@ -1,8 +1,8 @@
 // Deviation test cases (model v7): each case edits one thing in a reference script ("Kịch bản chuẩn").
 // "expect" is the score range a real cook would give the result. Shared by the Node runner and the web page.
 // Countable ingredients are taken by count (quả, con, củ...), so quantity edits are in those units.
-import { buildRef, judge, roleMapper } from "./judge.js?v=7.1";
-import { runScript } from "./sim.js?v=7.1";
+import { buildRef, judge, roleMapper } from "./judge.js?v=8.0";
+import { runScript } from "./sim.js?v=8.0";
 
 export function buildCases(cfg) {
   const out = [];
@@ -58,7 +58,8 @@ export function buildCases(cfg) {
   T("M02", "Muối gấp đôi", [60, 85], setSeason(S("M02"), "Muối", 40));
   T("M02", "Quên cả muối và nước mắm", [30, 70], setSeason(setSeason(S("M02"), "Muối", null), "Nước mắm", null));
   T("M02", "Thêm 50 ml chanh vào nồi", [50, 85], insertAfter(S("M02"), (a) => a[0] === "season" && a[2] === "Bột ngọt", [["season", "N1", "Chanh", 50]]));
-  T("M02", "Gà hết hạn (độ tươi 35)", [0, 0], S("M02"), { ga: 35 });
+  T("M02", "Gà quá hạn (độ tươi 35): vẫn nấu được, điểm giảm", [40, 80], S("M02"), { ga: 35 });
+  T("M02", "Gà hư thối (độ tươi 8)", [0, 0], S("M02"), { ga: 8 });
   T("M03", "Chuẩn", [100, 100], S("M03"));
   T("M03", "Quên nước tương", [20, 45], setSeason(S("M03"), "Nước tương (xì dầu)", null));
   T("M03", "Kho 45 phút thay vì 90 (thịt còn dai)", [72, 92], cookAfter(S("M03"), lidOn("N1"), 45));
