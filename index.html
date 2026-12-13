@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bếp thử Quán Âm Dương v7</title>
+  <title>Bếp thử Quán Âm Dương v7.1</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=7.0">
+  <link rel="stylesheet" href="./style.css?v=7.1">
 </head>
 <body>
   <header class="top">
     <div class="wrap">
-      <h1>Bếp thử Quán Âm Dương <span class="ver">v7</span></h1>
+      <h1>Bếp thử Quán Âm Dương <span class="ver">v7.1</span></h1>
       <p class="sub">Nấu như ngoài bếp: lấy nguyên liệu, sơ chế, ướp, bắc nồi, chỉnh lửa, đun, vớt, nêm, dọn ra bát. Bát của bạn được so với bát của món chuẩn để ra độ ngon, số bát, chi phí và lợi nhuận.</p>
     </div>
   </header>
@@ -28,8 +28,25 @@
       <ul id="check-list" class="checks" hidden></ul>
     </section>
 
-    <section class="card" id="sec-dish" hidden>
+    <nav class="app-tabs" id="app-tabs" hidden aria-label="Chế độ">
+      <button class="app-tab on" data-app="kitchen"><b>Bếp thử</b><small>Nấu thử một món, chấm điểm</small></button>
+      <button class="app-tab" data-app="day"><b>Quán một ngày</b><small>Đi chợ, cất kho, tủ lạnh, nấu, đi bán nhiều ngày</small></button>
+    </nav>
+
+    <section class="card" id="sec-day" hidden>
+      <h2>Quán một ngày</h2>
+      <div id="day-root"></div>
+    </section>
+
+    <section class="card kitchen-only" id="sec-dish" hidden>
       <h2><span class="num">2</span> Chọn món và cách nấu</h2>
+      <div class="row wrap-gap" id="dish-filter">
+        <input type="search" id="dish-q" class="in" placeholder="Tìm món (gõ không dấu cũng được)" aria-label="Tìm món">
+        <select id="dish-group" class="in" aria-label="Nhóm món"></select>
+        <select id="dish-method" class="in" aria-label="Cách nấu"></select>
+        <select id="dish-region" class="in" aria-label="Vùng miền"></select>
+        <span id="dish-count" class="desc"></span>
+      </div>
       <div id="dish-grid" class="dish-grid"></div>
       <div class="modes" id="modes" hidden>
         <button class="mode on" data-mode="std"><b>Nấu theo công thức chuẩn</b><small>Chọn số phần, sửa lượng, lửa, thời gian từng bước của cách nấu mẫu.</small></button>
@@ -38,7 +55,7 @@
     </section>
 
     <!-- standard recipe mode -->
-    <section class="card" id="sec-std" hidden>
+    <section class="card kitchen-only" id="sec-std" hidden>
       <h2><span class="num">3</span> Công thức chuẩn: <span id="std-title"></span></h2>
       <div class="row wrap-gap">
         <label class="inline">Nấu cho bao nhiêu người <input type="number" id="std-portions" min="1" step="1" class="num-in in"></label>
@@ -51,7 +68,7 @@
     </section>
 
     <!-- free kitchen mode -->
-    <section class="card" id="sec-free" hidden>
+    <section class="card kitchen-only" id="sec-free" hidden>
       <h2><span class="num">3</span> Bếp tự do: <span id="free-title"></span></h2>
       <div class="clock">
         <span class="time">Đồng hồ bếp: <b id="clock">0</b> phút</span>
@@ -69,7 +86,8 @@
       <div class="kitchen">
         <div class="panel">
           <h3>Chợ và kho</h3>
-          <label class="field">Nguyên liệu <input id="buy-ing" list="dl-all" class="in" placeholder="Gõ tên, ví dụ Gà ta"></label>
+          <details class="pick-wrap" open><summary>Chọn theo danh mục</summary><div id="free-picker"></div></details>
+          <label class="field">Nguyên liệu đã chọn <input id="buy-ing" list="dl-all" class="in" placeholder="Bấm ở danh mục, hoặc gõ tên"></label>
           <div class="row gap"><label class="field">Lượng <input type="number" id="buy-qty" min="0.5" step="any" class="num-in in"></label>
             <label class="field">Cỡ (g mỗi đơn vị) <input type="number" id="buy-size" min="1" step="1" class="num-in in" placeholder="TB"></label>
             <label class="field">Độ tươi <input type="number" id="buy-fresh" min="0" max="100" step="1" value="100" class="num-in in"></label></div>
@@ -107,18 +125,18 @@
       </div>
     </section>
 
-    <section class="card" id="sec-result" hidden>
+    <section class="card kitchen-only" id="sec-result" hidden>
       <h2><span class="num">4</span> Kết quả <span id="res-title" class="muted"></span></h2>
       <div id="res"></div>
     </section>
 
-    <section class="card" id="sec-hist" hidden>
+    <section class="card kitchen-only" id="sec-hist" hidden>
       <h2>Lịch sử nấu thử</h2>
       <div id="hist"></div>
       <button class="btn ghost small" id="hist-clear">Xóa lịch sử</button>
     </section>
 
-    <section class="card" id="sec-tests" hidden>
+    <section class="card kitchen-only" id="sec-tests" hidden>
       <h2>Bộ kiểm thử nấu lệch công thức</h2>
       <p class="hint">Chạy các kịch bản lệch có sẵn (thiếu tiêu, gà giảm 50%, nước gấp rưỡi, lửa lớn...) với file đang nạp. Dùng sau khi chỉnh tham số trong Excel để xem điểm thay đổi ra sao.</p>
       <button class="btn ghost" id="run-tests">Chạy bộ kiểm thử</button>
@@ -128,6 +146,6 @@
     <datalist id="dl-season"></datalist>
   </main>
   <footer class="wrap small-text muted">Số liệu là ước lượng cho game, chưa playtest. Mọi hằng số nằm trong file Excel (sheet Nhóm nấu, Cách sơ chế, Kịch bản chuẩn, Tham số mô phỏng).</footer>
-  <script type="module" src="./app.js?v=7.0"></script>
+  <script type="module" src="./app.js?v=7.1"></script>
 </body>
 </html>

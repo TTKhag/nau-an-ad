@@ -1,6 +1,25 @@
-# Bếp thử Quán Âm Dương v7
+# Bếp thử Quán Âm Dương v7.1
 
-Trang web tĩnh để nấu thử 34 món của game theo mô hình v7 và xem độ ngon, số bát, chi phí, lợi nhuận.
+Trang web tĩnh có hai phần, chuyển bằng hai thẻ ngay dưới mục Nạp công thức:
+
+- **Bếp thử**: nấu thử 34 món theo mô hình v7, xem độ ngon, số bát, chi phí, lợi nhuận.
+- **Quán một ngày** (mới ở v7.1): chơi trọn vòng một ngày, nhiều ngày liền: đi chợ, cất kho và tủ lạnh, nấu, đi bán cho khách người và khách ma, tổng kết.
+
+## Quán một ngày
+
+1. **Đi chợ** (4-12 giờ): chọn giờ ra chợ. Giá mỗi nguyên liệu đổi theo ngày (rau dao động mạnh hơn thịt, gạo). Đi trễ hàng còn ít và kém tươi; từ 10 giờ hàng tươi bán xả rẻ hơn. Mua theo đơn vị bán thật (con, bó, kg lẻ 0,1, hộp, chai...). Ô "Lên danh sách theo món" tính lượng cần cho số mẻ chọn, trừ hàng đang có, và mua đủ bằng một nút.
+2. **Cất đồ**: kho khô, ngăn mát, ngăn đông có sức chứa theo lít. Mỗi lô già đi theo hạn của nơi đang cất. Thịt, cá, trứng, đậu hũ để ngoài tủ quá 2 giờ (1 giờ khi trên 32 °C) phải bỏ (USDA). Rau lá cho vào ngăn đông bị giới hạn độ tươi. Có nút cất tự động.
+3. **Nấu** (từ 13 giờ, 2 họng bếp): nấu nửa mẻ hoặc một mẻ chuẩn, lấy lô sắp hết hạn trước, độ tươi của lô vào thẳng mô phỏng bếp. Muốn nấu theo cách riêng: nấu ở Bếp thử rồi bấm "Đưa mẻ này vào quầy" (trừ nguyên liệu trong kho). Món thừa hôm trước hâm lại được (trừ điểm).
+4. **Đi bán** (18-2 giờ): đặt giá từng mẻ. Khách người và khách ma tới theo giờ, mỗi khách có mức sẵn sàng trả riêng, chọn món theo độ hút khách và khẩu vị; một người dọn món nên đông quá khách bỏ về. Khách ma trả tiền âm.
+5. **Tổng kết**: doanh thu, giá vốn, hao hụt, lợi nhuận, danh tiếng; chọn cất hay bỏ món thừa; sang ngày sau.
+
+Tiến trình tự lưu trong trình duyệt. Có nút tải và nạp tiến trình dạng .json. Cùng "hạt giống" thì cùng giá chợ và cùng dòng khách, để so hai cách chơi.
+
+Mọi tham số của phần này ở sheet **Tham số quán**; yêu cầu FR/BR ở sheet **Thiết kế quán một ngày**; kết quả 24 kiểm thử ở sheet **Kiểm thử quán một ngày**.
+
+## Chọn nguyên liệu theo danh mục
+
+Ở chợ và ở Bếp tự do, nguyên liệu xếp theo 14 danh mục (Thịt, Hải sản - Cá, Trứng - Đậu, Rau lá...) rồi đến nhóm con (ví dụ Thịt: Heo, Bò, Gia cầm, Nội tạng...), có ô tìm gõ không dấu. Nguyên liệu của món đang chọn được tô màu và xếp lên đầu. Danh sách món có bộ lọc theo tên, nhóm món, cách nấu, vùng miền.
 
 Mô hình v7: nồi tính theo cân bằng năng lượng (lượng nước, công suất bếp, nắp quyết định thời gian sôi), mỗi miếng nguyên liệu tính dẫn nhiệt từ ngoài vào trong theo hình dạng và kích thước, độ chín cảm quan tách khỏi an toàn thực phẩm (nhiệt độ lõi theo USDA FSIS), nguyên liệu lấy theo đơn vị thật (quả, con, củ, tép, g, ml).
 
@@ -58,6 +77,9 @@ Thư viện đọc Excel (SheetJS 0.18.5) nằm sẵn trong `vendor/`, không c�
 | `sim.js` | Trình mô phỏng bếp: nồi (cân bằng năng lượng), nguyên liệu, các thao tác |
 | `thermo.js` | Dẫn nhiệt trong miếng (sai phân ẩn, 12 lớp), động học hao nước, collagen, liều chín |
 | `judge.js` | So bát với bát chuẩn, điểm 4 mặt, trần, chặn món, kinh doanh |
+| `day.js` | Vòng một ngày: chợ, kho, tủ lạnh, nấu từ kho, khách, bán, tổng kết (không đụng DOM) |
+| `dayui.js` | Giao diện Quán một ngày |
+| `picker.js` | Bộ chọn nguyên liệu theo danh mục và nhóm con |
 | `parse.js` | Đọc các sheet dữ liệu món, nguyên liệu, tham số |
 | `simcfg.js`, `cfgload.js` | Đọc các sheet v7 thành cấu hình mô phỏng |
 | `cases.js` | Bộ kiểm thử nấu lệch |

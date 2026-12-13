@@ -69,6 +69,11 @@ export function parseWorkbook(XLSX, wb, fileName = "") {
       liq: num(r[col("R")]), priceG: num(r[col("S")]),
     };
   });
+  // category and sub-group, rarity (Danh mục NL columns found by header, written from the category sheets)
+  const dmRows = rowsOf(XLSX, wb, "Danh mục NL"); const dh = (dmRows[0] || []).map(str);
+  const cSub = dh.indexOf("Nhóm con"), cRar = dh.indexOf("Độ hiếm (1-5)");
+  const rarity = {};
+  for (const r of dmRows.slice(1)) { const n = str(r[1]); if (!dm[n]) continue; dm[n].sub = cSub >= 0 ? str(r[cSub]) : ""; rarity[n] = cRar >= 0 ? num(r[cRar], 1) : 1; }
   const prices = {};
   rowsOf(XLSX, wb, "Bảng giá").slice(1).forEach((r) => { const n = str(r[1]); if (n) prices[n] = { unit: str(r[3]), price: num(r[4]), perG: num(r[5]) }; });
   for (const [n, p] of Object.entries(prices)) if (dm[n] && !dm[n].priceG) dm[n].priceG = p.perG || p.price / 1000;
@@ -84,7 +89,7 @@ export function parseWorkbook(XLSX, wb, fileName = "") {
     const id = str(r[0]); if (!/^M\d+/.test(id)) return;
     dishes.push({
       id, name: str(r[1]), other: str(r[2]), group: str(r[3]), method: str(r[5]), difficulty: num(r[6]), batch: num(r[7], 10),
-      kind: str(r[8]), prep: str(r[9]), audience: str(r[13]), desc: str(r[14]), target: TAGS.map((_, i) => num(r[15 + i])),
+      kind: str(r[8]), prep: str(r[9]), assembly: num(r[12]), audience: str(r[13]), region: str(r[4]), desc: str(r[14]), target: TAGS.map((_, i) => num(r[15 + i])),
       cost: num(r[col("Z")]), market: num(r[col("AA")]), meal: str(r[col("AB")]), protein: str(r[col("AC")]),
       needBase: str(r[col("AD")]) === "Có", absorb: num(r[col("AE")]) === 1, ref: num(r[col("AF")]), liqCarrier: num(r[col("AG")]) === 1,
     });
@@ -157,5 +162,5 @@ export function parseWorkbook(XLSX, wb, fileName = "") {
   const lots = kr.slice(4).filter((r) => r && str(r[0]) && str(r[1])).map((r) => ({
     id: str(r[0]), ing: str(r[1]), qty: num(r[2]), unit: str(r[3]), dayIn: num(r[4]), hoursOut: num(r[5]), mode: str(r[6]) || "Tủ lạnh",
   }));
-  return { meta: { file: fileName, loadedAt: new Date().toISOString() }, P, dm, groups, dishes, recipe, steps, tastes, roles, funcs, compat, hsv, inter, lots, today };
+  return { meta: { file: fileName, loadedAt: new Date().toISOString() }, P, dm, rarity, groups, dishes, recipe, steps, tastes, roles, funcs, compat, hsv, inter, lots, today };
 }

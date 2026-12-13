@@ -1,10 +1,13 @@
 // UI wiring for the v7 kitchen. All cooking physics live in sim.js, all judging in judge.js.
 import * as XLSX from "./vendor/xlsx-0.18.5.mjs";
-import { parseWorkbook, TAGS } from "./parse.js?v=7.0";
-import { readSimWorkbook } from "./simcfg.js?v=7.0";
-import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, itemStats, itemSafe, eggState, FIRE_VN, PHYS } from "./sim.js?v=7.0";
-import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js?v=7.0";
-import { runCases } from "./cases.js?v=7.0";
+import { parseWorkbook, TAGS } from "./parse.js?v=7.1";
+import { readSimWorkbook } from "./simcfg.js?v=7.1";
+import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, itemStats, itemSafe, eggState, FIRE_VN, PHYS } from "./sim.js?v=7.1";
+import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js?v=7.1";
+import { runCases } from "./cases.js?v=7.1";
+import { readDayParams } from "./day.js?v=7.1";
+import { ingredientPicker } from "./picker.js?v=7.1";
+import { initDay, offerBatchButton, refreshDay } from "./dayui.js?v=7.1";
 
 const $ = (s) => document.querySelector(s);
 const fmt = (x, d = 0) => (x === null || x === undefined || x === "" || Number.isNaN(x) ? "–" : Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d }));
@@ -41,7 +44,7 @@ const state = {
   std: { portions: 10, script: [], skip: new Set() },
   free: { actions: [], k: null },
   ui: { mar: {}, taste: {}, spr: [], tops: new Set(), base: "" },
-  last: null,
+  last: null, app: "kitchen",
 };
 
 // ---------------------------------------------------------------- helpers on data
@@ -99,6 +102,7 @@ async function loadBuffer(buf, name) {
   const wb = XLSX.read(buf, { type: "array" });
   const data = parseWorkbook(XLSX, wb, name);
   const cfg = readSimWorkbook(XLSX, wb);
+  const dayP = readDayParams(XLSX, wb);
   if (!data.dishes.length) throw new Error("File không có món nào ở sheet Món ăn.");
   Object.assign(state, { data, cfg, dishId: null, refs: {}, last: null });
   const checks = dataChecks(data, cfg);
@@ -107,7 +111,10 @@ async function loadBuffer(buf, name) {
   st.textContent = `Đã nạp: ${name} · ${data.dishes.length} món · ${Object.keys(data.dm).length} nguyên liệu · ${Object.keys(cfg.classes).length} nhóm nấu · kịch bản chuẩn cho ${Object.keys(cfg.scripts).length} món.`;
   const ul = $("#check-list"); ul.replaceChildren(...checks.map((c) => el("li", { class: c.ok ? "good" : "bad", text: c.text }))); ul.hidden = false;
   fillDatalists();
+  fillDishFilters();
   renderDishes();
+  initDay($("#day-root"), data, cfg, dayP);
+  $("#app-tabs").hidden = false; setApp(state.app || "kitchen");
   ["#sec-std", "#sec-free", "#sec-result"].forEach((s) => ($(s).hidden = true));
   $("#sec-dish").hidden = false; $("#modes").hidden = true; $("#sec-tests").hidden = false;
   renderHistory();
@@ -144,12 +151,23 @@ function fillDatalists() {
 }
 
 // ---------------------------------------------------------------- dish & mode
+const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+function fillDishFilters() {
+  const ds = state.data.dishes;
+  const opts = (sel, label, key) => $(sel).replaceChildren(el("option", { value: "", text: label }),
+    ...[...new Set(ds.map((d) => d[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi")).map((v) => el("option", { value: v, text: `${v} (${ds.filter((d) => d[key] === v).length})` })));
+  opts("#dish-group", "Mọi nhóm món", "group"); opts("#dish-method", "Mọi cách nấu", "method"); opts("#dish-region", "Mọi vùng miền", "region");
+}
 function renderDishes() {
   const g = $("#dish-grid");
-  g.replaceChildren(...state.data.dishes.map((d) => el("button", {
+  const q = norm($("#dish-q").value.trim()), fg = $("#dish-group").value, fm = $("#dish-method").value, fr = $("#dish-region").value;
+  const list = state.data.dishes.filter((d) => (!q || norm(`${d.id} ${d.name}`).includes(q)) && (!fg || d.group === fg) && (!fm || d.method === fm) && (!fr || d.region === fr));
+  $("#dish-count").textContent = `${list.length}/${state.data.dishes.length} món`;
+  if (!list.length) { g.replaceChildren(el("p", { class: "desc", text: "Không có món khớp bộ lọc." })); return; }
+  g.replaceChildren(...list.map((d) => el("button", {
     class: "dish" + (d.id === state.dishId ? " on" : ""),
     on: { click: () => selectDish(d.id) },
-  }, el("b", { text: `${d.id} · ${d.name}` }), el("small", { text: `${d.group || ""}${d.method ? " · " + d.method : ""}` }),
+  }, el("b", { text: `${d.id} · ${d.name}` }), el("small", { text: `${d.group || ""}${d.method ? " · " + d.method : ""}${d.region ? " · " + d.region : ""}` }),
   el("small", { text: `Giá thị trường ${money(d.market)} · Độ khó ${d.difficulty || "–"}` }))));
 }
 function selectDish(id) {
@@ -159,6 +177,7 @@ function selectDish(id) {
   $("#modes").hidden = false;
   state.std.portions = refBowls(id); resetStd();
   resetFree();
+  buildFreePicker();
   setMode(state.mode);
 }
 function setMode(m) {
@@ -280,6 +299,27 @@ function renderFree() {
   }
   $("#dish-ings").replaceChildren(...[...ings].map((n) => el("button", { class: "chip", text: n, on: { click: () => { $("#buy-ing").value = n; buyInfo(); $("#buy-qty").focus(); } } })));
   renderBoard(); renderStove(); renderLog(); renderServe();
+}
+function dishIngs() {
+  const ings = new Set();
+  for (const a of state.cfg.scripts[state.dishId]) {
+    if (a[0] === "take" || a[0] === "season") ings.add(a[2]);
+    if (a[0] === "marinate") a[2].forEach(([i]) => ings.add(i));
+    if (a[0] === "serve") (a[3] || []).forEach(([i]) => ings.add(i));
+  }
+  return [...ings];
+}
+function buildFreePicker() {
+  $("#free-picker").replaceChildren(ingredientPicker({ data: state.data, highlight: dishIngs(), compact: true,
+    info: (n) => { const sp = specOf(n), dm = state.data.dm[n]; return `${money(dm.priceG * (sp?.buyQty || 1000))}/${sp?.buy || "kg"}${sp?.countUse ? ` · đếm theo ${sp.countUnit}` : ""}`; },
+    onPick: (n) => { $("#buy-ing").value = n; buyInfo(); $("#buy-qty").focus(); } }));
+}
+function setApp(a) {
+  state.app = a;
+  document.body.dataset.app = a;
+  document.querySelectorAll(".app-tab").forEach((b) => b.classList.toggle("on", b.dataset.app === a));
+  $("#sec-day").hidden = a !== "day";
+  if (a === "day") refreshDay();
 }
 function buyInfo() {
   const n = $("#buy-ing").value.trim(), dm = state.data.dm[n], info = $("#buy-info");
@@ -494,7 +534,8 @@ function renderResult() {
   const tabBar = el("div", { class: "tabs" }, tabs.map(([id, n]) => el("button", { class: "tab" + (resTab === id ? " on" : ""), text: n, on: { click: () => { resTab = id; renderResult(); } } })));
   $("#res").replaceChildren(...[hero, reasons, ...dims, tabBar, resultTab(j, L, ref)].filter(Boolean),
     el("div", { class: "row wrap-gap" }, el("button", { class: "btn ghost", text: "Tải kết quả (.xlsx)", on: { click: exportResult } }),
-      el("button", { class: "btn ghost", text: "Tải kịch bản (.json)", on: { click: () => download(`kich-ban-${j.dish.id}.json`, JSON.stringify({ dish: j.dish.id, actions: L.script }, null, 1), "application/json") } })));
+      el("button", { class: "btn ghost", text: "Tải kịch bản (.json)", on: { click: () => download(`kich-ban-${j.dish.id}.json`, JSON.stringify({ dish: j.dish.id, actions: L.script }, null, 1), "application/json") } }),
+      j.total > 0 ? offerBatchButton(L.dishId, L.script, () => setApp("day")) : null));
 }
 function resultTab(j, L, ref) {
   const b = j.business;
@@ -601,6 +642,8 @@ $("#file").addEventListener("change", async (e) => {
   e.target.value = "";
 });
 $("#btn-default").addEventListener("click", loadDefault);
+document.querySelectorAll(".app-tab").forEach((b) => b.addEventListener("click", () => setApp(b.dataset.app)));
+["#dish-q", "#dish-group", "#dish-method", "#dish-region"].forEach((s) => $(s).addEventListener("input", renderDishes));
 document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $("#std-portions").addEventListener("change", (e) => {
   const v = Math.round(Number(e.target.value));

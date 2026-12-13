@@ -1,8 +1,8 @@
 // Kitchen simulator (model v7). Pure state machine, no DOM.
 // Items are groups of identical pieces (n pieces of mp kg). Each group carries a temperature field across one piece
 // (thermo.js). Vessels keep an energy balance: burner power in, heat to the food and losses out, boiling water evaporates.
-import { TAGS } from "./parse.js?v=7.0";
-import { makeGeom, makeField, conduct, fieldStats, volFracAbove, valueAt, cellVolumes, flip, lossEq, collagenRate, doseRate } from "./thermo.js?v=7.0";
+import { TAGS } from "./parse.js?v=7.1";
+import { makeGeom, makeField, conduct, fieldStats, volFracAbove, valueAt, cellVolumes, flip, lossEq, collagenRate, doseRate } from "./thermo.js?v=7.1";
 
 const NT = TAGS.length, I_THOM = TAGS.indexOf("Thơm"), I_NGOT = TAGS.indexOf("Ngọt"), I_UMAMI = TAGS.indexOf("Umami"),
   I_NONG = TAGS.indexOf("Nồng/Tanh"), I_DANG = TAGS.indexOf("Đắng"), I_BEO = TAGS.indexOf("Béo");
@@ -594,7 +594,8 @@ export function runScript(data, cfg, script, opts = {}) {
   const k = newKitchen(data, cfg);
   if (opts.roleOf) k.roleOf = opts.roleOf;
   for (const a of script) {
-    if (a[0] === "take" && opts.fresh?.[a[1]] !== undefined) act(k, [a[0], a[1], a[2], a[3], opts.fresh[a[1]], ...a.slice(5)]);
+    const fr = a[0] === "take" ? opts.fresh?.[a[1]] ?? opts.freshIng?.[a[2]] : undefined; // by alias, or by ingredient (stock lots)
+    if (fr !== undefined) act(k, [a[0], a[1], a[2], a[3], fr, ...a.slice(5)]);
     else act(k, a);
   }
   return k;

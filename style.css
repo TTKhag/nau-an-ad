@@ -135,3 +135,32 @@ label.chip { display: inline-flex; gap: 4px; align-items: center; }
 @media (max-width: 1000px) { .kitchen { grid-template-columns: 1fr 1fr; } .panel.wide { grid-column: 1 / -1; } }
 @media (max-width: 640px) { .kitchen { grid-template-columns: 1fr; } .dim { grid-template-columns: 110px 1fr 48px; } }
 [hidden] { display: none !important; }
+
+/* v7.1: app tabs, ingredient picker, dish filters, one-day shop */
+body[data-app="day"] .kitchen-only { display: none !important; }
+.app-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.app-tab { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: var(--radius); padding: 10px 14px; cursor: pointer; font: inherit; color: inherit; }
+.app-tab b { display: block; font-size: 16px; } .app-tab small { color: var(--muted); }
+.app-tab.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: #fff4ec; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.small { font-size: 12px; padding: 1px 8px; }
+.picker .cats { margin: 6px 0; } .picker .subs { margin: 0 0 6px; align-items: center; }
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; max-height: 340px; overflow-y: auto; padding: 2px; }
+.pick { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 8px; cursor: pointer; font: inherit; color: inherit; }
+.pick b { display: block; font-size: 13.5px; font-weight: 600; } .pick small { color: var(--muted); font-size: 12px; }
+.pick:hover { border-color: var(--accent-2); } .pick.hi { background: #fff8ea; border-color: var(--accent-2); }
+.pick-wrap summary { cursor: pointer; font-size: 13.5px; color: var(--muted); margin-bottom: 4px; }
+.kitchen .panel .pick-grid { grid-template-columns: 1fr; max-height: 260px; }
+#dish-filter .in { min-width: 150px; }
+.day-bar { margin-bottom: 10px; } .day-bar .btn.ghost { color: #fbeee0; border-color: #fbeee0; background: transparent; }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 8px 0 12px; }
+.steps li { padding: 4px 12px; border-radius: 999px; background: #eee4d6; color: var(--muted); font-size: 13.5px; }
+.steps li.done { background: #dcebdf; color: var(--ok); } .steps li.now { background: var(--accent); color: #fff; font-weight: 600; }
+.day-grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; align-items: start; }
+.day-grid .panel { margin-bottom: 12px; }
+.bar > span { display: block; height: 100%; border-radius: 6px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.inline.small { font-size: 13px; }
+@media (max-width: 860px) { .day-grid { grid-template-columns: 1fr; } }
+.kitchen .picker .chips select { width: 100%; }
+.pick-wrap { margin-bottom: 8px; }
