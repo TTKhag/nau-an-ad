@@ -1,8 +1,8 @@
 // Kitchen simulator (model v7). Pure state machine, no DOM.
 // Items are groups of identical pieces (n pieces of mp kg). Each group carries a temperature field across one piece
 // (thermo.js). Vessels keep an energy balance: burner power in, heat to the food and losses out, boiling water evaporates.
-import { TAGS } from "./parse.js?v=8.0";
-import { makeGeom, makeField, conduct, fieldStats, volFracAbove, valueAt, cellVolumes, flip, lossEq, collagenRate, doseRate } from "./thermo.js?v=8.0";
+import { TAGS } from "./parse.js?v=8.1";
+import { makeGeom, makeField, conduct, fieldStats, volFracAbove, valueAt, cellVolumes, flip, lossEq, collagenRate, doseRate } from "./thermo.js?v=8.1";
 
 const NT = TAGS.length, I_THOM = TAGS.indexOf("Thơm"), I_NGOT = TAGS.indexOf("Ngọt"), I_UMAMI = TAGS.indexOf("Umami"),
   I_NONG = TAGS.indexOf("Nồng/Tanh"), I_DANG = TAGS.indexOf("Đắng"), I_BEO = TAGS.indexOf("Béo");

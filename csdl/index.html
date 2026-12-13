@@ -13,13 +13,13 @@
   </style>
 </head>
 <body>
-  <header class="top"><div class="wrap"><h1>Sơ đồ cơ sở dữ liệu <span class="ver">v1</span></h1>
-    <p>33 bảng, chuẩn hóa dạng 3NF, khóa chính, khóa ngoại, ràng buộc kiểm tra. MySQL 8 / MariaDB 10.6+. <a href="../" style="color:#fbeee0">← Về Bếp thử</a></p></div></header>
+  <header class="top"><div class="wrap"><h1>Sơ đồ cơ sở dữ liệu <span class="ver">v1.1</span></h1>
+    <p>36 bảng, chuẩn hóa dạng 3NF, khóa chính, khóa ngoại, ràng buộc kiểm tra. MySQL 8 / MariaDB 10.6+. <a href="../" style="color:#fbeee0">← Về Bếp thử</a></p></div></header>
   <main class="wrap">
     <section class="card">
       <h2>Tải về</h2>
       <p><a class="btn" href="schema.sql" download>schema.sql (tạo bảng)</a> <a class="btn ghost" href="seed.sql" download>seed.sql (dữ liệu danh mục từ workbook)</a></p>
-      <p class="desc">Chạy: <code>mysql -u root qad &lt; schema.sql</code> rồi <code>mysql -u root qad &lt; seed.sql</code>. Đã chạy thử trên MariaDB 10.11: 33 bảng, 54 khóa ngoại; nạp 256 nguyên liệu, 254 hàng đóng gói, 1.536 hạn theo nơi cất, 34 món, 423 dòng định lượng, 1.914 bước kịch bản chuẩn. Địa điểm, nhân vật trong seed là dữ liệu mẫu.</p>
+      <p class="desc">Chạy: <code>mysql -u root qad &lt; schema.sql</code> rồi <code>mysql -u root qad &lt; seed.sql</code>. Đã chạy thử trên MariaDB 10.11: 36 bảng, 58 khóa ngoại; nạp 256 nguyên liệu, 341 quy cách đóng gói (thịt, cá nhiều cỡ khay), 1.536 hạn theo nơi cất, 34 món, 423 dòng định lượng, 1.914 bước kịch bản chuẩn. Địa điểm, nhân vật trong seed là dữ liệu mẫu.</p>
       <p class="desc">Ký hiệu quan hệ: <code>||--o{</code> một - nhiều (bên nhiều có thể 0), <code>||--|{</code> một - nhiều (ít nhất 1), <code>|o--o{</code> bên một có thể trống (khóa ngoại cho phép NULL). PK khóa chính, FK khóa ngoại, UK khóa duy nhất.</p>
     </section>
 
@@ -31,7 +31,7 @@ erDiagram
   subcategory ||--|{ ingredient : "gồm"
   cook_group |o--o{ ingredient : "nhóm nấu"
   freshness_group ||--o{ ingredient : "nhóm độ tươi"
-  unit ||--o{ ingredient : "đơn vị dùng"
+  secondary_unit ||--o{ ingredient : "đơn vị dùng"
   ingredient ||--|{ ingredient_shelf_life : "hạn mỗi nơi"
   storage_type ||--o{ ingredient_shelf_life : "nơi cất"
   category {
@@ -73,10 +73,10 @@ erDiagram
     decimal freeze_cap
     boolean perishable
   }
-  unit {
+  secondary_unit {
     smallint id PK
-    varchar code UK
-    boolean is_mass
+    varchar code UK "g ml qua la"
+    enum measure
   }
   storage_type {
     tinyint id PK
@@ -94,13 +94,17 @@ erDiagram
     </section>
 
     <section class="card"><h2>B. Địa điểm, siêu thị, hàng đóng gói, lô trên kệ</h2>
-      <p class="desc">Mỗi địa điểm bán có siêu thị gần đó. Hàng (product, mã SKU) là một nguyên liệu đóng gói (khay 300 g, bó 400 g), có nơi bảo quản và số ngày hạn ghi trên nhãn. Mỗi ngày, mỗi siêu thị bày các lô theo NSX (shelf_lot) cho từng lượt chơi.</p>
+      <p class="desc">Mỗi địa điểm bán có siêu thị gần đó. Hàng (product) là một quy cách đóng gói: đơn vị sơ cấp (khay, hộp) chứa n đơn vị thứ cấp (g, quả); một nguyên liệu có thể có nhiều cỡ (khay 200/300/500 g). HSD tính cho đơn vị sơ cấp. Mỗi ngày, mỗi siêu thị bày các lô theo cỡ gói và NSX (shelf_lot), mã lô = tiền tố danh mục + ngày lên kệ (THIT00000300). Lô kém tươi có khuyến mãi (promotion_rule). Giỏ hàng chưa thanh toán ở cart_item.</p>
       <pre class="mermaid er">
 erDiagram
   region ||--o{ location : "thuộc vùng"
   location ||--|{ store : "siêu thị gần"
   ingredient ||--o{ product : "đóng gói thành"
-  unit ||--o{ product : "đơn vị gói"
+  primary_unit ||--o{ product : "đơn vị sơ cấp"
+  secondary_unit ||--o{ product : "đơn vị thứ cấp"
+  promotion_rule |o--o{ shelf_lot : "khuyến mãi"
+  game ||--o{ cart_item : "giỏ hàng"
+  shelf_lot ||--o{ cart_item : "trong giỏ"
   storage_type ||--o{ product : "nhãn bảo quản"
   store ||--o{ store_product : "bán"
   product ||--o{ store_product : "được bán ở"
@@ -127,20 +131,37 @@ erDiagram
     enum store_kind
     decimal open_h
     decimal close_h
-    decimal evening_factor
-    decimal night_factor
+    decimal trip_hours
   }
   product {
     int id PK
-    varchar sku UK
+    varchar sku UK "TH-001-KHAY300"
     int ingredient_id FK
-    smallint pack_unit_id FK
+    smallint primary_unit_id FK
+    smallint secondary_unit_id FK
+    decimal secondary_per_primary "300 g, 10 quả"
     decimal pack_g
-    boolean sold_by_weight
     tinyint label_storage_id FK
-    smallint label_shelf_days
-    decimal base_price
+    smallint label_shelf_days "HSD theo sơ cấp"
+    decimal shelf_share
   }
+  primary_unit {
+    smallint id PK
+    varchar code UK "khay hop bo chai con"
+    varchar name
+  }
+  promotion_rule {
+    smallint id PK
+    decimal fresh_below "70, 55"
+    decimal price_factor "0,8; 0,6"
+  }
+  cart_item {
+    bigint game_id PK,FK
+    bigint shelf_lot_id PK,FK
+    int units
+    decimal unit_price
+  }
+
   store_product {
     int store_id PK,FK
     int product_id PK,FK
@@ -152,12 +173,14 @@ erDiagram
     bigint game_id FK
     int store_id FK
     int product_id FK
+    char lot_code "THIT00000300"
     int game_day
     int mfg_day "NSX"
     int exp_day "HSD"
     decimal price_factor
     decimal units_open
-    decimal units_bought
+    int units_bought
+    smallint promotion_id FK
   }
       </pre>
     </section>
@@ -300,13 +323,14 @@ erDiagram
   package {
     bigint id PK
     bigint game_id FK
-    varchar code "UK cùng game"
+    varchar code "THIT00000300-001-0002"
     int product_id FK
     bigint shelf_lot_id FK
     bigint game_storage_id FK
     int mfg_day
     int exp_day
     decimal grams_left
+    boolean is_opened
     decimal cost
     decimal share_used "A"
     decimal ice_frac
@@ -384,6 +408,8 @@ erDiagram
         <tr><td>DB-04</td><td>Xóa một lượt chơi xóa luôn tủ, gói, mẻ, khách, tổng kết của lượt đó; không xóa được nguyên liệu, món, hàng đang được tham chiếu.</td><td>ON DELETE CASCADE từ game; mặc định RESTRICT ở danh mục</td></tr>
         <tr><td>DB-05</td><td>Lợi nhuận ngày luôn bằng doanh thu − giá vốn − hao hụt.</td><td>Cột tính sẵn (STORED)</td></tr>
         <tr><td>DB-06</td><td>Truy xuất an toàn thực phẩm: từ khách ngộ độc → món đã bán → mẻ → các gói đã dùng → lô trên kệ, NSX, HSD.</td><td>sale_item → batch → batch_package → package → shelf_lot</td></tr>
+        <tr><td>DB-08</td><td>Mã gói duy nhất trong lượt chơi: mã lô - số mặt hàng - số thứ tự (THIT00000300-001-0002); hai khay cùng loại mua khác ngày là hai mã, hai HSD.</td><td>UNIQUE (game_id, code)</td></tr>
+        <tr><td>DB-09</td><td>Tổng giỏ hàng không vượt tiền đang có; kiểm khi thêm vào giỏ và khi thanh toán.</td><td>Tầng ứng dụng (giao dịch khóa dòng game)</td></tr>
         <tr><td>DB-07</td><td>Không lưu thông tin cá nhân người chơi; chỉ mã thiết bị hoặc tài khoản.</td><td>player.device_uid</td></tr>
       </tbody></table></div>
     </section>

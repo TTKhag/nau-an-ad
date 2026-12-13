@@ -175,3 +175,8 @@ body[data-app="day"] .kitchen-only { display: none !important; }
 td.small, .small { font-size: 12px; }
 select.small { padding: 2px 4px; font-size: 12.5px; }
 tr.bad td { color: var(--bad); }
+/* v8.1: cart, tray picking */
+tr.ing-row td { background: #f6efe4; border-top: 2px solid var(--line); }
+tr.pack-row td:first-child { padding-left: 18px; }
+.cart { border-color: var(--accent); }
+s.desc { text-decoration: line-through; }

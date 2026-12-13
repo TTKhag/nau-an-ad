@@ -1,8 +1,8 @@
 // Deviation test cases (model v7): each case edits one thing in a reference script ("Kịch bản chuẩn").
 // "expect" is the score range a real cook would give the result. Shared by the Node runner and the web page.
 // Countable ingredients are taken by count (quả, con, củ...), so quantity edits are in those units.
-import { buildRef, judge, roleMapper } from "./judge.js?v=8.0";
-import { runScript } from "./sim.js?v=8.0";
+import { buildRef, judge, roleMapper } from "./judge.js?v=8.1";
+import { runScript } from "./sim.js?v=8.1";
 
 export function buildCases(cfg) {
   const out = [];

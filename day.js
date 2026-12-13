@@ -2,10 +2,10 @@
 // Pure logic (no DOM). Every parameter comes from the workbook sheet "Tham số quán". Deterministic for a given seed.
 // Food is bought as packages (code, production date NSX, use-by date HSD) like a Bách hóa XANH shelf; every package ages by where it is kept,
 // freezes and thaws by Plank's equation, and can still be cooked when spoiled (lower score, risk of making the eater ill).
-import { runScript } from "./sim.js?v=8.0";
-import { buildRef, judge, roleMapper, scaleScript } from "./judge.js?v=8.0";
+import { runScript } from "./sim.js?v=8.1";
+import { buildRef, judge, roleMapper, scaleScript } from "./judge.js?v=8.1";
 
-export const VERSION = 8;
+export const VERSION = 81;
 // ---------------------------------------------------------------- parameters
 const str = (v) => (v === null || v === undefined ? "" : String(v).trim());
 const num = (v, d = 0) => { if (v === null || v === undefined || v === "") return d; const n = Number(String(v).replace(",", ".")); return Number.isFinite(n) ? n : d; };
@@ -23,6 +23,15 @@ export function readDayParams(XLSX, wb) {
     const i = k.indexOf(".");
     if (i > 0) (P[k.slice(0, i)] ||= {})[k.slice(i + 1)] = v; else P[k] = v;
   }
+  // packaging: one row per shelf product (primary unit = what carries a code and a use-by date)
+  const pk = wb.Sheets["Quy cách đóng gói"];
+  if (!pk) return null;
+  P.packs = {};
+  for (const r of XLSX.utils.sheet_to_json(pk, { header: 1, raw: true, defval: null }).slice(3)) {
+    if (!r?.[0] || !r[2]) continue;
+    (P.packs[str(r[2])] ||= []).push({ sku: str(r[0]), item: str(r[1]), unit1: str(r[4]), q2: num(r[5]), unit2: str(r[6]), g: num(r[7]),
+      label: str(r[8]) === "Ngăn mát" ? "mat" : "kho", labelDays: num(r[9]), share: num(r[10], 1) });
+  }
   return P.storeOpen === undefined ? null : P; // a v7 workbook has no supermarket hours: not playable with this version
 }
 
@@ -39,6 +48,16 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const ZONES = { tui: "Túi đi chợ", ngoai: "Bàn bếp (để ngoài)", kho: "Tủ khô", mat: "Ngăn mát", dong: "Ngăn đông", nuoc: "Ngâm nước lạnh" };
 export const CUPBOARDS = ["kho", "mat", "dong"];
 const OUT_OF_COLD = new Set(["tui", "ngoai", "kho", "nuoc"]);
+
+// ---------------------------------------------------------------- units (sheets Đơn vị sơ cấp, Đơn vị thứ cấp)
+export const UNIT1 = { khay: "khay", goi: "gói", bo: "bó", mo: "mớ", hu: "hũ", chai: "chai", hop: "hộp", bao: "bao", bich: "bịch", tui: "túi", xap: "xấp", lon: "lon",
+  binh: "bình", con: "con", cai: "cái", mieng: "miếng", cay: "cây", trai: "trái", qua: "quả", nai: "nải", bo2: "bộ", lat: "lát", o: "ổ" };
+export const UNIT2 = { g: "g", ml: "ml", qua: "quả", la: "lá" };
+/** grams in one secondary unit of a package (1 for g/ml; one egg, one sheet for counted units) */
+export const gPer2 = (lot) => (lot.unit2 === "g" || lot.unit2 === "ml" ? 1 : lot.g / lot.q2);
+/** what is left in a package, in its secondary unit */
+export const left2 = (lot) => lot.grams / gPer2(lot);
+export const packLabel = (p) => (p.unit2 === "g" || p.unit2 === "ml" ? `${UNIT1[p.unit1] || p.unit1} ${p.q2} ${UNIT2[p.unit2]}` : `${UNIT1[p.unit1] || p.unit1} ${p.q2} ${UNIT2[p.unit2]}`);
 
 // ---------------------------------------------------------------- helpers on data
 const isWaterCat = (d) => d?.sheet === "Nước - Dung môi";
@@ -61,10 +80,11 @@ export function shelfDays(G, ing, zone) {
 }
 /** where the label says to keep it (the use-by date assumes this place) */
 export function labelZone(G, ing) {
+  const pk = G.P.packs?.[ing]?.[0]; if (pk) return pk.label;
   const d = G.data.dm[ing] || {};
   return perishable(G, ing) || ((d.lRoom || 0) < G.P.fridgeIfRoomDaysBelow && (d.lFridge || 0) > (d.lRoom || 0)) ? "mat" : "kho";
 }
-export const labelDays = (G, ing) => shelfDays(G, ing, labelZone(G, ing));
+export const labelDays = (G, ing) => G.P.packs?.[ing]?.[0]?.labelDays || Math.max(1, Math.floor(shelfDays(G, ing, labelZone(G, ing))));
 
 /** freshness 0-100 from the share of shelf life used: F = 100 x 0.4^(A^beta) (sheet Độ tươi); once frozen, capped by group, lower again for each refreeze */
 export function freshOf(G, lot) {
@@ -150,33 +170,39 @@ export const unsafe = (G, lot) => lot.outH > dangerLimit(G, G.hour);
 // ---------------------------------------------------------------- game state
 export function newGame(data, cfg, P, seed = 1) {
   const G = { v: VERSION, data, cfg, P, seed, day: 1, hour: P.wakeHour, where: "home", phase: "day", cash: P.startCash, amTe: 0, rep: { nguoi: 1, ma: 1 },
-    lots: [], batches: [], nextId: 1, log: [], days: [], burners: [], stats: null, market: null };
+    lots: [], batches: [], nextId: 1, log: [], days: [], burners: [], stats: null, market: null, cart: [], serial: {} };
   // starter pantry: dry goods a new cook already has in the dry cupboard (given, not bought)
-  for (const [ing, g] of Object.entries(P.starter || {})) if (data.dm[ing]) addLot(G, { ing, grams: g, cost: 0, zone: "kho", nsx: 1, A: 0 });
+  for (const [ing, g] of Object.entries(P.starter || {})) if (data.dm[ing]) {
+    const pk = (P.packs[ing] || [])[0] || { unit1: "goi", q2: g, unit2: "g", g, sku: data.dm[ing].code };
+    addLot(G, { ing, pack: { ...pk, q2: pk.unit2 === "g" || pk.unit2 === "ml" ? g : pk.q2, g }, cost: 0, zone: "kho", nsx: 1, codeDay: 0, A: 0 });
+  }
   startDay(G);
   return G;
 }
 function startDay(G) {
+  G.cart = [];
   G.stats = { day: G.day, spend: 0, revenue: 0, amTe: 0, cogs: 0, waste: 0, wasteItems: [], customers: { nguoi: 0, ma: 0 }, served: { nguoi: 0, ma: 0 },
     leftWait: { nguoi: 0, ma: 0 }, leftNoDish: { nguoi: 0, ma: 0 }, notInterested: { nguoi: 0, ma: 0 }, sick: { nguoi: 0, ma: 0 }, refund: 0,
     sold: {}, repStart: { ...G.rep }, cashStart: G.cash, cooked: [], trips: 0 };
   G.burners = Array.from({ length: G.P.burners }, () => G.hour);
   prepareMarket(G);
 }
-/** SKU code of an ingredient: 2-letter category + 3-digit index (stable for a workbook) */
-export function skuOf(G, ing) {
-  if (!G._sku) {
-    G._sku = {}; const n = {};
-    for (const i of Object.keys(G.data.dm)) { const c = catOf(G, i); n[c] = (n[c] || 0) + 1; G._sku[i] = `${(G.P.catCode?.[c] || "KH")}${String(n[c]).padStart(3, "0")}`; }
-  }
-  return G._sku[ing] || "KH000";
+/** shelf-lot code: 4-letter category prefix + the day the lot went on the shelf (8 digits). A new code every day. */
+export function lotCode(G, ing, day) { return `${G.P.catCode?.[catOf(G, ing)] || "KHAC"}${String(Math.max(0, day)).padStart(8, "0")}`; }
+/** item number inside its category (TH-001 -> 001) */
+export const itemNo = (G, ing) => (G.data.dm[ing]?.code || "X-000").split("-").pop().padStart(3, "0");
+/** package code: lot code - item - running number of that item in that lot (THIT00000300-001-0002) */
+function packCode(G, ing, day) {
+  const base = `${lotCode(G, ing, day)}-${itemNo(G, ing)}`;
+  G.serial[base] = (G.serial[base] || 0) + 1;
+  return `${base}-${String(G.serial[base]).padStart(4, "0")}`;
 }
 function addLot(G, o) {
-  const ing = o.ing, zone = o.zone, z = zoneT(G, zone);
-  const lot = { id: `L${G.nextId++}`, kind: "raw", ing, sku: skuOf(G, ing), grams: o.grams, cost: o.cost, unitCostG: o.grams ? o.cost / o.grams : 0, zone,
-    nsx: o.nsx, hsd: o.nsx + Math.floor(labelDays(G, ing)), A: o.A ?? 0, ice: 0, Tc: zone === "mat" ? G.P.fridgeT : z.T, everFrozen: false, cycles: 0,
-    outH: 0, boughtDay: G.day, packs: o.packs || 1 };
-  lot.code = `${lot.sku}-${dateOf(G, lot.nsx).replaceAll("/", "")}-${String(G.nextId).padStart(4, "0")}`;
+  const ing = o.ing, zone = o.zone, z = zoneT(G, zone), pk = o.pack;
+  const lot = { id: `L${G.nextId++}`, kind: "raw", ing, sku: pk.sku, unit1: pk.unit1, q2: pk.q2, unit2: pk.unit2, g: pk.g, grams: pk.g, cost: o.cost,
+    unitCostG: pk.g ? o.cost / pk.g : 0, zone, nsx: o.nsx, hsd: o.nsx + (pk.labelDays || labelDays(G, ing)), A: o.A ?? 0, ice: 0, Tc: zone === "mat" ? G.P.fridgeT : z.T,
+    everFrozen: false, cycles: 0, outH: 0, boughtDay: G.day, opened: false };
+  lot.code = packCode(G, ing, o.codeDay ?? o.nsx);
   G.lots.push(lot); return lot;
 }
 const say = (G, text) => G.log.push({ day: G.day, hour: G.hour, text });
@@ -225,6 +251,7 @@ export function goToMarket(G) {
 }
 export function goHome(G) {
   if (G.where !== "market") throw new Error("Đang ở nhà.");
+  if (G.cart.length) throw new Error(`Giỏ hàng còn ${G.cart.length} món: thanh toán hoặc bỏ ra khỏi giỏ trước khi về.`);
   advance(G, G.hour + G.P.shopHours + G.P.tripHours); G.where = "home";
   for (const l of G.lots) if (l.zone === "tui") l.zone = "ngoai";
   say(G, `Về nhà lúc ${fmtH(G.hour)}. Đồ mới mua để trên bàn bếp: cất vào tủ.`);
@@ -237,87 +264,123 @@ export function wait(G, hours) {
 }
 
 // ---------------------------------------------------------------- supermarket (Bách hóa XANH style)
-/** Daily prices follow a mean-reverting random walk around the workbook price. Fresh goods come in batches by production date:
- *  today's delivery and the packages left from the previous days; long-life goods carry a random age. */
+/** pack variants sold for an ingredient (sheet Quy cách đóng gói) */
+export const packsOf = (G, ing) => G.P.packs?.[ing] || [];
+/** Daily prices follow a mean-reverting random walk around the workbook price. Every pack size has lots by production date:
+ *  fresh goods arrive every day (today's, yesterday's, the day before's lots), long-life goods get a new lot code each day. */
 export function prepareMarket(G) {
   const prev = G.market?.x || {};
   const m = { day: G.day, x: {}, bins: {}, rnd: {} };
   for (const [ing, d] of Object.entries(G.data.dm)) {
-    if (isWaterCat(d)) continue;
+    const packs = packsOf(G, ing); if (isWaterCat(d) || !packs.length) continue;
     const r = rng(G.seed, "chợ", G.day, ing);
     const sig = G.P.sigma?.[d.sheet] ?? G.P.sigmaDefault, phi = G.P.pricePhi;
     m.x[ing] = phi * (prev[ing] ?? 0) + sig * Math.sqrt(1 - phi * phi) * gauss(r);
-    const sp = spec(G, ing), step = buyStep(G, ing);
     const rar = G.data.rarity?.[ing] ?? 1;
     const kg = (G.P.stockKg?.[d.sheet] ?? 10) * clamp(1.25 - 0.25 * rar, 0.1, 1.2) * (0.7 + 0.6 * r());
-    const units = Math.max(G.P.minStockUnits, Math.round((kg * 1000) / (sp.buyQty || 1000) / step) * step);
-    const L = labelDays(G, ing);
-    let bins;
-    if (L <= G.P.freshLabelDays) { // fresh: share of the shelf by age in days since production
-      const mix = (Array.isArray(G.P.ageMix) ? G.P.ageMix : [1]).slice(0, Math.max(1, Math.floor(L)));
-      const tot = mix.reduce((s, x) => s + x, 0);
-      bins = mix.map((w, age) => ({ age, units0: Math.max(step, Math.round((units * w) / tot / step) * step), bought: 0 }));
-    } else bins = [{ age: Math.floor(r() * G.P.longAgeShare * L), units0: units, bought: 0 }];
+    const L = labelDays(G, ing), bins = [];
+    packs.forEach((pk, v) => {
+      const units = Math.max(G.P.minStockUnits, Math.round((kg * 1000 * pk.share) / pk.g));
+      if (L <= G.P.freshLabelDays) {
+        const mix = (Array.isArray(G.P.ageMix) ? G.P.ageMix : [1]).slice(0, Math.max(1, L));
+        const tot = mix.reduce((t, x) => t + x, 0);
+        mix.forEach((w, age) => bins.push({ v, age, codeDay: G.day - age, units0: Math.max(1, Math.round((units * w) / tot)), bought: 0 }));
+      } else bins.push({ v, age: Math.floor(r() * G.P.longAgeShare * L), codeDay: G.day, units0: units, bought: 0 });
+    });
     m.bins[ing] = bins; m.rnd[ing] = 0.75 + 0.5 * r();
   }
   G.market = m;
 }
-/** price multiplier at an hour: evening and night mark-downs on fresh goods, and the near-use-by mark-down */
-function discount(G, ing, hour, hsdLeft) {
-  let f = 1;
-  if ((G.P.lateCats?.[catOf(G, ing)] ?? 0) === 1) { if (hour >= G.P.nightHour) f = G.P.nightDiscount; else if (hour >= G.P.eveningHour) f = G.P.eveningDiscount; }
-  if (hsdLeft <= G.P.nearExpiryDays) f = Math.min(f, G.P.nearExpiryDiscount);
-  return f;
+/** promotion by freshness: fresh goods sell at the full price; below a freshness level a discount applies (sheet Tham số quán: promo) */
+export function promoOf(G, F) {
+  const lv = Array.isArray(G.P.promoFresh) ? G.P.promoFresh : [G.P.promoFresh];
+  const f = Array.isArray(G.P.promoFactor) ? G.P.promoFactor : [G.P.promoFactor];
+  let k = 1, tier = -1;
+  lv.forEach((x, i) => { if (F < x) { k = f[i]; tier = i; } });
+  return { k, tier, label: k < 1 ? `Giảm ${Math.round((1 - k) * 100)} %` : "" };
 }
-/** what the shelf offers at an hour: one row per production date (NSX), with price, units left, use-by date and freshness */
+const inCart = (G, ing, i) => G.cart.filter((c) => c.ing === ing && c.row === i).reduce((t, c) => t + c.units, 0);
+/** the shelf at an hour: one row per pack size and production lot, with its lot code, price, promotion, units left, use-by date and freshness.
+ *  Lots past their use-by date or spoiled are taken off the shelf. */
 export function stall(G, ing, hour = G.hour) {
-  const d = G.data.dm[ing], m = G.market, sp = spec(G, ing);
+  const d = G.data.dm[ing], m = G.market;
   if (!d || isWaterCat(d) || !m.bins[ing]) return null;
-  const open = openNow(G, hour);
+  const open = openNow(G, hour), packs = packsOf(G, ing);
   const f = clamp((hour - G.P.storeOpen) / (G.P.storeClose - G.P.storeOpen), 0, 1);
-  const step = buyStep(G, ing), unitG = sp.buyQty || 1000, L = labelDays(G, ing);
+  const L = labelDays(G, ing);
   const rows = m.bins[ing].map((b, i) => {
-    // other shoppers take the newest packages first
-    const pref = Math.pow(G.P.olderPref, i);
+    const pk = packs[b.v];
+    const pref = Math.pow(G.P.olderPref, b.age); // other shoppers take the newest lots first
     const remFrac = clamp(1 - G.P.sellThrough * Math.pow(f, G.P.sellShape) * m.rnd[ing] * pref, 0, 1);
-    const left = open ? Math.max(0, +(Math.floor((b.units0 * remFrac - b.bought) / step + 1e-9) * step).toFixed(1)) : 0;
-    const nsx = G.day - b.age, hsd = nsx + Math.floor(L), hsdLeft = hsd - G.day;
-    const disc = discount(G, ing, hour, hsdLeft);
-    const perG = d.priceG * Math.exp(m.x[ing]) * disc;
-    // kept at the label temperature in the shop (cold counter for meat, fish, eggs)
-    const A = (b.age + Math.max(0, hour - G.P.storeOpen) / 24) / L;
+    const left = open ? Math.max(0, Math.floor(b.units0 * remFrac + 1e-9) - b.bought - inCart(G, ing, i)) : 0;
+    const nsx = G.day - b.age, hsd = nsx + pk.labelDays, hsdLeft = hsd - G.day;
+    const A = (b.age + Math.max(0, hour - G.P.storeOpen) / 24) / shelfDays(G, ing, pk.label);
     const F = freshOf(G, { kind: "raw", ing, A, everFrozen: false });
-    return { i, age: b.age, nsx, hsd, hsdLeft, left, priceUnit: perG * unitG, priceG: perG, disc, A, fresh: F };
-  });
-  return { ing, cat: d.sheet, sub: d.sub, sku: skuOf(G, ing), buyUnit: sp.buy, unitG, step, base: d.priceG * unitG, change: Math.exp(m.x[ing]) - 1,
-    rows, left: rows.reduce((s, r) => s + r.left, 0), open, label: labelZone(G, ing) };
+    const pr = promoOf(G, F);
+    const base = d.priceG * pk.g * Math.exp(m.x[ing]);
+    return { i, v: b.v, pack: pk, age: b.age, nsx, hsd, hsdLeft, code: lotCode(G, ing, b.codeDay), left, base, price: Math.round(base * pr.k), promo: pr, A, fresh: F };
+  }).filter((r) => r.hsdLeft >= 0 && r.fresh >= G.data.P.thrK);
+  return { ing, cat: d.sheet, sub: d.sub, item: d.code, packs, base: d.priceG * Math.exp(m.x[ing]), change: Math.exp(m.x[ing]) - 1,
+    rows, left: rows.reduce((t, r) => t + r.left, 0), open, label: labelZone(G, ing) };
 }
-/** buy units of one production date (row index; default = freshest row that still has stock). Each pack becomes its own package. */
-export function buy(G, ing, units, row = null) {
+// ---------- cart
+export const cartTotal = (G) => G.cart.reduce((t, c) => t + c.price * c.units, 0);
+/** put units of one shelf row in the cart; refused when the cart would cost more than the cash in hand */
+export function addToCart(G, ing, row, units = 1) {
   if (G.where !== "market") throw new Error("Chưa tới siêu thị.");
   if (!openNow(G)) throw new Error("Siêu thị đã đóng cửa.");
-  const s = stall(G, ing); if (!s) throw new Error(`Siêu thị không bán ${ing}.`);
-  const r = row === null ? s.rows.find((x) => x.left > 0) : s.rows[row];
-  if (!r || r.left <= 0) throw new Error(`${ing} đã hết hàng.`);
-  const step = s.step; units = Math.round(units / step) * step;
-  if (units <= 0) throw new Error(`Mua ít nhất ${step} ${s.buyUnit}.`);
-  if (units > r.left + 1e-9) throw new Error(`Kệ chỉ còn ${fmtN(r.left)} ${s.buyUnit} ${ing} NSX ${dateOf(G, r.nsx)}.`);
-  const cost = Math.round(r.priceUnit * units);
-  if (cost > G.cash) throw new Error(`Không đủ tiền: cần ${fmtN(cost)}, còn ${fmtN(G.cash)}.`);
-  G.cash -= cost; G.stats.spend += cost; G.market.bins[ing][r.i].bought += units;
-  const packs = step < 1 ? 1 : Math.round(units); const per = step < 1 ? units * s.unitG : s.unitG;
+  units = Math.round(units);
+  if (units < 1) throw new Error("Chọn ít nhất 1 gói.");
+  const s = stall(G, ing); const r = s?.rows.find((x) => x.i === row);
+  if (!r) throw new Error(`Không còn lô này trên kệ.`);
+  if (units > r.left) throw new Error(r.left ? `Kệ chỉ còn ${r.left} ${UNIT1[r.pack.unit1]} ${ing} lô ${r.code}.` : `${ing} lô ${r.code} đã hết.`);
+  const add = r.price * units, tot = cartTotal(G);
+  if (tot + add > G.cash) throw new Error(`Không đủ tiền: giỏ đang ${fmtN(tot)}, thêm ${fmtN(add)} thành ${fmtN(tot + add)}, chỉ có ${fmtN(G.cash)}.`);
+  const c = G.cart.find((x) => x.ing === ing && x.row === row);
+  if (c) c.units += units;
+  else G.cart.push({ ing, row, units, price: r.price, base: r.base, promo: r.promo.label, code: r.code, pack: r.pack, nsx: r.nsx, hsd: r.hsd, A: r.A, codeDay: G.market.bins[ing][row].codeDay });
+  return G.cart;
+}
+export function removeFromCart(G, idx, units = Infinity) {
+  const c = G.cart[idx]; if (!c) return;
+  c.units -= Math.min(units, c.units);
+  if (c.units <= 0) G.cart.splice(idx, 1);
+}
+/** pay: every unit in the cart becomes a package with its own code in the shopping bag */
+export function checkout(G) {
+  if (!G.cart.length) throw new Error("Giỏ hàng trống.");
+  const tot = cartTotal(G);
+  if (tot > G.cash) throw new Error(`Không đủ tiền: cần ${fmtN(tot)}, chỉ có ${fmtN(G.cash)}.`);
   const out = [];
-  for (let p = 0; p < packs; p++) out.push(addLot(G, { ing, grams: per, cost: cost / packs, zone: "tui", nsx: r.nsx, A: r.A }));
-  say(G, `Mua ${fmtN(units, 1)} ${s.buyUnit} ${ing} (NSX ${dateOf(G, r.nsx)}, HSD ${dateOf(G, r.hsd)}): ${fmtN(cost)}.`);
+  for (const c of G.cart) {
+    G.market.bins[c.ing][c.row].bought += c.units;
+    for (let k = 0; k < c.units; k++) out.push(addLot(G, { ing: c.ing, pack: c.pack, cost: c.price, zone: "tui", nsx: c.nsx, codeDay: c.codeDay, A: c.A }));
+  }
+  G.cash -= tot; G.stats.spend += tot;
+  say(G, `Thanh toán ${G.cart.length} dòng hàng (${out.length} gói): ${fmtN(tot)}.`);
+  G.cart = [];
   return out;
 }
-/** buy units across production dates, freshest first (for a shopping list); returns the packages */
-export function buyFresh(G, ing, units) {
-  const out = []; let left = units;
-  for (const r of stall(G, ing).rows) { if (left <= 1e-9) break; if (r.left <= 0) continue; const u = Math.min(left, r.left); out.push(...buy(G, ing, u, r.i)); left -= u; }
-  if (left > 1e-9 && !out.length) throw new Error(`${ing} đã hết hàng.`);
-  return out;
+/** put in the cart enough packs to cover grams: freshest lots first, big packs while far from the need, then the smallest pack that covers the rest */
+export function cartFor(G, ing, grams) {
+  let need = grams, n = 0;
+  while (need > 0.5) {
+    const s = stall(G, ing); const rows = s.rows.filter((r) => r.left > 0).sort((a, b) => a.age - b.age || b.pack.g - a.pack.g);
+    if (!rows.length) break;
+    const fit = rows.filter((r) => r.pack.g >= need).sort((a, b) => a.age - b.age || a.pack.g - b.pack.g)[0];
+    const r = fit || rows[0];
+    addToCart(G, ing, r.i, 1); need -= r.pack.g; n++;
+  }
+  return n;
 }
+/** shortcuts used by tests: add to cart and pay at once */
+export function buy(G, ing, units, row = null) {
+  const s = stall(G, ing); if (!s) throw new Error(`Siêu thị không bán ${ing}.`);
+  const r = row === null ? s.rows.find((x) => x.left > 0) : s.rows.find((x) => x.i === row);
+  if (!r) throw new Error(`${ing} đã hết hàng.`);
+  addToCart(G, ing, r.i, units); return checkout(G);
+}
+export function buyFresh(G, ing, grams) { cartFor(G, ing, grams); return checkout(G); }
 
 // ---------------------------------------------------------------- cupboards
 export function store(G, lotId, zone) {
@@ -362,7 +425,7 @@ export function discard(G, lotId, reason = "Bỏ") {
   G.stats.waste += value; G.stats.wasteItems.push({ name: lotName(G, lot), value: Math.round(value), reason, cat: lot.kind === "dish" ? "Món đã nấu" : catOf(G, lot.ing) });
   G.lots.splice(i, 1); say(G, `${reason}: ${lotName(G, lot)} (${fmtN(value)}).`);
 }
-export const lotName = (G, lot) => (lot.kind === "dish" ? `${lot.portions} phần ${lot.name} (đồ thừa)` : `${fmtN(lot.grams)} ${G.data.dm[lot.ing]?.liquid ? "ml" : "g"} ${lot.ing}`);
+export const lotName = (G, lot) => (lot.kind === "dish" ? `${lot.portions} phần ${lot.name} (đồ thừa)` : `${lot.ing} ${UNIT1[lot.unit1] || ""} ${lot.q2} ${UNIT2[lot.unit2] || ""}${lot.opened ? ` (còn ${fmtN(left2(lot), 1)} ${UNIT2[lot.unit2]})` : ""} [${lot.code}]`);
 /** group packages by ingredient category, in the order of the 14 classes */
 export function byCategory(G, lots, order) {
   const out = {};
@@ -380,36 +443,48 @@ const freeIng = (G, ing) => isWaterCat(G.data.dm[ing]);
 export const BATCH_SIZES = [0.5, 1];
 /** order the packages of an ingredient would be used in: first to expire first (FEFO) */
 const fefo = (G, ing) => G.lots.filter((l) => l.kind === "raw" && l.ing === ing && usableZone(l.zone)).sort((a, b) => daysLeft(G, a) - daysLeft(G, b));
-/** what a batch needs and which packages it would take, with their state */
-export function planDish(G, dishId, size = 1, script = null) {
+/** what a batch needs and which packages it would take. pick = { ingredient: { lotId: grams } } chosen by the cook; otherwise first to expire first.
+ *  Several packages mixed: the freshness reaching the kitchen is the gram-weighted mean F = Σ(g_i × F_i) / Σ g_i. */
+export function planDish(G, dishId, size = 1, script = null, pick = null) {
   if (!script && !BATCH_SIZES.includes(size)) throw new Error("Cỡ mẻ chỉ là nửa mẻ hoặc một mẻ chuẩn; muốn nhiều hơn thì nấu nhiều mẻ.");
   const sc = script || scaleScript(G.cfg.scripts[dishId], size, G.cfg.spec);
   const k = runScript(G.data, G.cfg, sc, { roleOf: roleMapper(G.data, dishId) });
   const need = Object.entries(k.bought).filter(([ing]) => !freeIng(G, ing)).map(([ing, g]) => {
-    let left = g; const use = [];
-    for (const lot of fefo(G, ing)) { if (left <= 0) break; const take = Math.min(left, lot.grams); left -= take; use.push({ lot, g: take }); }
+    const all = fefo(G, ing); let use = [];
+    const chosen = pick?.[ing];
+    if (chosen && Object.keys(chosen).length) {
+      let left = g;
+      for (const [id, want] of Object.entries(chosen)) {
+        const lot = all.find((l) => l.id === id); if (!lot || !(want > 0) || left <= 0) continue;
+        const take = Math.min(want, lot.grams, left); left -= take; use.push({ lot, g: take });
+      }
+    } else { let left = g; for (const lot of all) { if (left <= 0) break; const take = Math.min(left, lot.grams); left -= take; use.push({ lot, g: take }); } }
+    const got = use.reduce((t, u) => t + u.g, 0);
+    const chosenG = chosen ? Object.entries(chosen).reduce((t, [id, w]) => t + Math.min(w || 0, all.find((l) => l.id === id)?.grams || 0), 0) : got;
+    const Fmix = got > 0 ? use.reduce((t, u) => t + u.g * freshOf(G, u.lot), 0) / got : null;
     const warn = [];
     if (use.some((u) => u.lot.ice > 0.05)) warn.push("đang đông");
     if (use.some((u) => freshOf(G, u.lot) < G.data.P.thrK)) warn.push("hư hỏng");
     if (use.some((u) => unsafe(G, u.lot))) warn.push("để ngoài quá giờ");
-    return { ing, cat: catOf(G, ing), need: g, have: stockOf(G, ing), use, warn };
+    return { ing, cat: catOf(G, ing), need: g, have: stockOf(G, ing), got, chosenG, all, use, Fmix, warn, picked: !!(chosen && Object.keys(chosen).length) };
   });
-  return { script: sc, minutes: k.t, need, short: need.filter((x) => x.have < x.need - 0.5) };
+  return { script: sc, minutes: k.t, need, short: need.filter((x) => x.got < x.need - 0.5) };
 }
 function refOf(G, dishId) { return ((G._refs ||= {})[dishId] ||= buildRef(G.data, G.cfg, dishId)); }
 
 /** cook a batch from the packages at home: freshness and starting temperature (frozen or not) go into the kitchen; spoiled food raises the risk */
-export function cookDish(G, dishId, size = 1, script = null) {
+export function cookDish(G, dishId, size = 1, script = null, pick = null) {
   if (G.phase !== "day") throw new Error("Giờ này không nấu được.");
   if (G.where !== "home") throw new Error("Đang ở siêu thị: về nhà rồi mới nấu.");
-  const plan = planDish(G, dishId, size, script);
-  if (plan.short.length) throw new Error("Thiếu nguyên liệu: " + plan.short.map((x) => `${x.ing} cần ${fmtN(x.need)} g, còn ${fmtN(x.have)} g`).join("; "));
+  const plan = planDish(G, dishId, size, script, pick);
+  if (plan.short.length) throw new Error("Thiếu nguyên liệu: " + plan.short.map((x) => x.picked && x.have >= x.need - 0.5 ? `${x.ing} cần ${fmtN(x.need)} g, mới chọn ${fmtN(x.got)} g` : `${x.ing} cần ${fmtN(x.need)} g, có ${fmtN(x.have)} g`).join("; "));
   let cost = 0; const freshIng = {}, T0Ing = {}, used = []; let okAll = 1;
   for (const { ing, need, use } of plan.need) {
     let wF = 0, wT = 0, wR = 0;
     for (const { lot, g } of use) {
       wF += g * freshOf(G, lot); wT += g * startT(G, lot); wR += g * lotRisk(G, lot);
-      lot.grams -= g; cost += g * lot.unitCostG; used.push({ ing, code: lot.code, g, ice: lot.ice, F: freshOf(G, lot) });
+      used.push({ ing, code: lot.code, g, ice: lot.ice, F: freshOf(G, lot) });
+      lot.grams -= g; lot.opened = true; cost += g * lot.unitCostG;
     }
     freshIng[ing] = wF / need; T0Ing[ing] = wT / need; okAll *= 1 - wR / need;
   }
@@ -462,7 +537,8 @@ function attract(G, dish, score, price) {
   const a = Math.pow(score / 100, P.WT / (P.WT + P.WP)) * Math.pow(ps, P.WP / (P.WT + P.WP));
   return { a, wtp };
 }
-export function scoreAt(G, b, hour) { return Math.max(0, b.score - (G.P.holdLoss?.[G.data.dishes.find((d) => d.id === b.dishId)?.method] ?? G.P.holdLossDefault) * Math.max(0, hour - b.ready)); }
+/** a batch keeps its score through the night: the cook keeps it hot (reheats, or brings the stove to the stall) */
+export function scoreAt(G, b) { return b.score; }
 export function setPrice(G, batchId, price) { const b = G.batches.find((x) => x.id === batchId); if (b) b.price = Math.max(G.data.P.STEP, Math.round(price / G.data.P.STEP) * G.data.P.STEP); }
 
 /** Simulate the night customer by customer: arrivals by hour (Poisson), choice by utility, one cook serving in turn, patience, illness, reputation. */
@@ -575,7 +651,7 @@ export function nextDay(G) {
 }
 
 // ---------------------------------------------------------------- save / load
-export function saveGame(G) { const { data, cfg, _refs, _sku, ...rest } = G; return JSON.stringify(rest); }
+export function saveGame(G) { const { data, cfg, _refs, ...rest } = G; return JSON.stringify(rest); }
 export function loadGame(data, cfg, P, json) {
   const G = JSON.parse(json);
   if (G.v !== VERSION) throw new Error("Tệp tiến trình của bản cũ, không dùng được với bản này.");

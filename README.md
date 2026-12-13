@@ -1,23 +1,33 @@
-# Bếp thử Quán Âm Dương v8
+# Bếp thử Quán Âm Dương v8.1
 
 Trang web tĩnh có hai phần, chuyển bằng hai thẻ ngay dưới mục Nạp công thức:
 
 - **Bếp thử**: nấu thử 34 món theo mô hình v7, xem độ ngon, số bát, chi phí, lợi nhuận.
 - **Quán một ngày**: chơi nhiều ngày liền: siêu thị, tủ khô, ngăn mát, ngăn đông, nấu, đi bán cho khách người và khách ma, tổng kết.
 
-Thêm trang **Sơ đồ cơ sở dữ liệu** (`csdl/`): sơ đồ quan hệ 33 bảng, `schema.sql` (MySQL 8 / MariaDB) và `seed.sql` (dữ liệu danh mục sinh từ workbook).
+Thêm trang **Sơ đồ cơ sở dữ liệu** (`csdl/`): sơ đồ quan hệ 36 bảng, `schema.sql` (MySQL 8 / MariaDB) và `seed.sql` (dữ liệu danh mục sinh từ workbook).
 
-## Quán một ngày (v8)
+## Quán một ngày (v8.1)
+
+Mới ở v8.1:
+- **Quy cách đóng gói, 2 bảng đơn vị**: đơn vị sơ cấp (khay, hộp, bó, chai, con...) là đơn vị bán, có mã, NSX, HSD; đơn vị thứ cấp (g, ml, quả, lá) là lượng lấy ra khi nấu. Thịt, cá tươi cắt khay 200, 300, 500 g. Sheet Quy cách đóng gói, Đơn vị sơ cấp, Đơn vị thứ cấp.
+- **Mã**: mã lô = tiền tố danh mục 4 chữ + ngày lên kệ 8 số (THIT00000300), sang ngày mới là mã mới; mã gói = mã lô - số mặt hàng - số thứ tự (THIT00000300-001-0002).
+- **Giỏ hàng**: thêm, bớt, bỏ, xem tổng tiền, thanh toán rồi mới về; thêm vào giỏ vượt tiền đang có thì báo Không đủ tiền.
+- **Khuyến mãi theo độ tươi**: từ 70 trở lên giá gốc, dưới 70 giảm 20 %, dưới 55 giảm 40 %; lô quá HSD hoặc hư bị rút khỏi kệ. Bỏ giảm giá theo giờ.
+- **Tủ theo từng gói**: mỗi khay, hộp một dòng với mã riêng, quy cách, phần còn lại, NSX, HSD, độ tươi.
+- **Chọn khay khi nấu**: chọn khay nào, lấy bao nhiêu g (hoặc quả); phần còn lại ở nguyên trong khay. Trộn nhiều khay: độ tươi = trung bình theo khối lượng.
+- **Bỏ trừ điểm giữ nóng**: món nấu trong ngày giữ nguyên điểm tới lúc bán.
+
 
 - **Ban ngày tự do** (6 giờ tới 18 giờ): ra siêu thị, về nhà, cất tủ, rã đông, nấu, theo thứ tự tùy ý, đi siêu thị nhiều lần (đang nấu thiếu gia vị thì đi mua). Mỗi lần đi 15 phút mỗi chiều cộng 15 phút lựa hàng. Nút "Chờ" cho thời gian trôi (đợi rã đông).
-- **Siêu thị kiểu Bách hóa XANH** (6:00-21:30): hàng đóng gói có mã; kệ bày nhiều lô theo NSX, mỗi lô có HSD. Từ 16 giờ thịt, cá, rau giảm 20 %, từ 19 giờ giảm 40 %; gói sắp tới HSD giảm 30 %. Mỗi gói mua về có mã gói riêng.
+- **Siêu thị kiểu Bách hóa XANH** (6:00-21:30): hàng đóng gói; kệ bày từng cỡ gói theo lô NSX, mỗi lô có HSD.
 - **Bốn nơi cất**: bàn bếp (để ngoài), tủ khô, ngăn mát, ngăn đông; thêm thau ngâm nước để rã đông. Đồ mới mua nằm trên bàn bếp; cất vào tủ thì rời khỏi bàn. Mỗi tủ có sức chứa, hiển thị theo danh mục.
 - **Độ tươi từng gói**: mỗi nguyên liệu một hạn ở mỗi nơi cất; một đêm trong tủ là một ngày. Ngày tuổi = hôm nay − NSX.
 - **Đông lạnh**: mới cho vào ngăn đông thì chưa đông, qua đêm mới đông cứng (phương trình Plank); rã đông ngăn mát khoảng một ngày, ngâm nước khoảng 1-2 giờ, lò vi sóng vài phút. Nấu đồ chưa rã đông thì bên trong lâu chín.
 - **Đồ hư vẫn nấu được**: điểm giảm, mỗi phần có khả năng làm người ăn ngộ độc (khách người đòi lại tiền, danh tiếng giảm).
-- **Đi bán, tổng kết** như trước; món nấu xong giữ nóng tới lúc bán bị trừ điểm theo giờ.
+- **Đi bán, tổng kết** như trước.
 
-Tiến trình tự lưu trong trình duyệt; tải và nạp được dạng .json (tệp của bản 7.1 không dùng được).
+Tiến trình tự lưu trong trình duyệt; tải và nạp được dạng .json (tệp của bản cũ không dùng được).
 
 Tham số ở sheet **Tham số quán**; yêu cầu FR/BR ở sheet **Thiết kế quán một ngày**; kết quả kiểm thử ở sheet **Kiểm thử quán một ngày**.
 
