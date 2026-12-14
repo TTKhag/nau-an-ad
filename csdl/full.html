@@ -1,0 +1,352 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:Arial} h1{font-size:28px;margin:16px 24px 0} p{margin:4px 24px;color:#555}</style></head><body>
+<h1>Quán Âm Dương — Sơ đồ cơ sở dữ liệu v1.1 (36 bảng, 58 khóa ngoại)</h1><p>PK khóa chính · FK khóa ngoại · UK khóa duy nhất · ||--o{ một-nhiều · |o--o{ khóa ngoại cho phép NULL</p>
+<pre class="mermaid">erDiagram
+  category ||--|{ subcategory : "gồm"
+  subcategory ||--|{ ingredient : "gồm"
+  cook_group |o--o{ ingredient : "nhóm nấu"
+  freshness_group ||--o{ ingredient : "nhóm độ tươi"
+  secondary_unit ||--o{ ingredient : "đơn vị dùng"
+  ingredient ||--|{ ingredient_shelf_life : "hạn mỗi nơi"
+  storage_type ||--o{ ingredient_shelf_life : "nơi cất"
+  region ||--o{ location : "thuộc vùng"
+  location ||--|{ store : "siêu thị gần"
+  ingredient ||--o{ product : "đóng gói thành"
+  primary_unit ||--o{ product : "đơn vị sơ cấp"
+  secondary_unit ||--o{ product : "đơn vị thứ cấp"
+  promotion_rule |o--o{ shelf_lot : "khuyến mãi"
+  game ||--o{ cart_item : "giỏ hàng"
+  shelf_lot ||--o{ cart_item : "trong giỏ"
+  storage_type ||--o{ product : "nhãn bảo quản"
+  store ||--o{ store_product : "bán"
+  product ||--o{ store_product : "được bán ở"
+  store ||--o{ shelf_lot : "bày"
+  product ||--o{ shelf_lot : "lô của"
+  game ||--o{ shelf_lot : "trong lượt chơi"
+  dish ||--|{ dish_ingredient : "định lượng"
+  ingredient ||--o{ dish_ingredient : "dùng trong"
+  dish ||--|{ recipe_step : "kịch bản chuẩn"
+  ingredient |o--o{ recipe_step : "bước dùng"
+  location ||--o{ location_dish : "món đặc trưng"
+  dish ||--o{ location_dish : "đặc trưng ở"
+  location ||--o{ game_character : "có nhân vật"
+  character_type ||--o{ game_character : "loại"
+  currency ||--o{ character_type : "trả bằng"
+  asset |o--o{ game_character : "tạo hình, chân dung"
+  game_character ||--o{ character_dish_pref : "khẩu vị"
+  dish ||--o{ character_dish_pref : "được thích"
+  player ||--o{ game : "chơi"
+  location ||--o{ game : "mở quán ở"
+  store |o--o{ game : "đang ở siêu thị"
+  game ||--|{ game_storage : "tủ"
+  storage_type ||--o{ game_storage : "loại tủ"
+  game ||--o{ package : "có gói"
+  product ||--o{ package : "là hàng"
+  shelf_lot |o--o{ package : "mua từ lô"
+  game_storage |o--o{ package : "đang cất"
+  package ||--o{ package_move : "xuất nhập"
+  game ||--o{ batch : "nấu"
+  dish ||--o{ batch : "món"
+  batch ||--|{ batch_package : "dùng gói"
+  package ||--o{ batch_package : "được dùng"
+  game ||--o{ visit : "khách"
+  character_type ||--o{ visit : "loại khách"
+  game_character |o--o{ visit : "nhân vật"
+  visit ||--o{ sale_item : "món đã bán"
+  batch ||--o{ sale_item : "từ mẻ"
+  currency ||--o{ sale_item : "trả bằng"
+  game ||--o{ day_summary : "tổng kết ngày"
+  category {
+    smallint id PK
+    char code UK "TH, HS, RL"
+    varchar name UK
+    smallint sort_order
+  }
+  subcategory {
+    int id PK
+    smallint category_id FK
+    varchar name "UK cùng category"
+  }
+  ingredient {
+    int id PK
+    varchar code UK "TH001"
+    varchar name UK
+    int subcategory_id FK
+    smallint cook_group_id FK
+    smallint freshness_group_id FK
+    smallint use_unit_id FK
+    decimal thickness_mm
+    decimal water_frac
+    tinyint rarity "1-5"
+    decimal base_price_per_g
+  }
+  cook_group {
+    smallint id PK
+    varchar name UK
+    decimal rho
+    decimal cp
+    decimal k
+    decimal t_safe
+  }
+  freshness_group {
+    smallint id PK
+    varchar name UK
+    decimal beta
+    decimal freeze_cap
+    boolean perishable
+  }
+  secondary_unit {
+    smallint id PK
+    varchar code UK "g ml qua la"
+    enum measure
+  }
+  storage_type {
+    tinyint id PK
+    varchar code UK "ngoai kho mat dong nuoc tui"
+    decimal temp_c
+    decimal h_w_m2k
+    boolean is_cold
+  }
+  ingredient_shelf_life {
+    int ingredient_id PK,FK
+    tinyint storage_type_id PK,FK
+    decimal shelf_days
+  }
+  region {
+    smallint id PK
+    varchar name UK
+  }
+  location {
+    int id PK
+    varchar code UK
+    varchar name
+    smallint region_id FK
+    decimal rent_per_day
+    decimal sell_open_h
+    decimal sell_close_h
+  }
+  store {
+    int id PK
+    int location_id FK
+    varchar name
+    enum store_kind
+    decimal open_h
+    decimal close_h
+    decimal trip_hours
+  }
+  product {
+    int id PK
+    varchar sku UK "TH-001-KHAY300"
+    int ingredient_id FK
+    smallint primary_unit_id FK
+    smallint secondary_unit_id FK
+    decimal secondary_per_primary "300 g, 10 quả"
+    decimal pack_g
+    tinyint label_storage_id FK
+    smallint label_shelf_days "HSD theo sơ cấp"
+    decimal shelf_share
+  }
+  primary_unit {
+    smallint id PK
+    varchar code UK "khay hop bo chai con"
+    varchar name
+  }
+  promotion_rule {
+    smallint id PK
+    decimal fresh_below "70, 55"
+    decimal price_factor "0,8; 0,6"
+  }
+  cart_item {
+    bigint game_id PK,FK
+    bigint shelf_lot_id PK,FK
+    int units
+    decimal unit_price
+  }
+  store_product {
+    int store_id PK,FK
+    int product_id PK,FK
+    decimal daily_stock_units
+    decimal price_sigma
+  }
+  shelf_lot {
+    bigint id PK
+    bigint game_id FK
+    int store_id FK
+    int product_id FK
+    char lot_code "THIT00000300"
+    int game_day
+    int mfg_day "NSX"
+    int exp_day "HSD"
+    decimal price_factor
+    decimal units_open
+    int units_bought
+    smallint promotion_id FK
+  }
+  dish {
+    int id PK
+    varchar code UK "M01"
+    varchar name
+    varchar dish_group
+    varchar cook_method
+    varchar meal_role
+    enum audience "nguoi ma ca_hai"
+    boolean needs_base
+    decimal ref_price
+  }
+  dish_ingredient {
+    int dish_id PK,FK
+    int ingredient_id PK,FK
+    decimal qty_g
+    varchar role
+  }
+  recipe_step {
+    bigint id PK
+    int dish_id FK
+    smallint step_no "UK cùng dish"
+    varchar action
+    int ingredient_id FK
+    json params
+  }
+  location_dish {
+    int location_id PK,FK
+    int dish_id PK,FK
+    boolean is_signature
+    decimal demand_factor
+  }
+  game_character {
+    int id PK
+    varchar code UK
+    int location_id FK
+    tinyint character_type_id FK
+    varchar name
+    enum gender "nam nu khac"
+    varchar age_look
+    int sprite_id FK
+    int portrait_id FK
+    varchar personality
+    text backstory
+    decimal visit_prob
+    decimal wtp_factor
+  }
+  character_type {
+    tinyint id PK
+    varchar code UK "nguoi ma"
+    tinyint currency_id FK
+    decimal patience_min
+  }
+  currency {
+    tinyint id PK
+    varchar code UK "VND AMTE"
+  }
+  asset {
+    int id PK
+    enum kind
+    varchar path UK
+  }
+  character_dish_pref {
+    int character_id PK,FK
+    int dish_id PK,FK
+    decimal weight
+  }
+  player {
+    bigint id PK
+    varchar device_uid UK
+    varchar display_name
+  }
+  game {
+    bigint id PK
+    bigint player_id FK
+    int location_id FK
+    int seed
+    int game_day
+    decimal game_hour
+    enum phase
+    int at_store_id FK
+    decimal cash
+    decimal am_te
+    decimal rep_human
+    decimal rep_ghost
+  }
+  game_storage {
+    bigint id PK
+    bigint game_id FK
+    tinyint storage_type_id FK "UK cùng game"
+    decimal capacity_l
+  }
+  package {
+    bigint id PK
+    bigint game_id FK
+    varchar code "THIT00000300-001-0002"
+    int product_id FK
+    bigint shelf_lot_id FK
+    bigint game_storage_id FK
+    int mfg_day
+    int exp_day
+    decimal grams_left
+    boolean is_opened
+    decimal cost
+    decimal share_used "A"
+    decimal ice_frac
+    decimal core_temp_c
+    tinyint freeze_cycles
+    decimal hours_out
+    enum status
+  }
+  package_move {
+    bigint id PK
+    bigint package_id FK
+    int game_day
+    decimal game_hour
+    bigint from_storage_id FK
+    bigint to_storage_id FK
+    enum reason
+    decimal grams
+  }
+  batch {
+    bigint id PK
+    bigint game_id FK
+    int dish_id FK
+    int game_day
+    decimal ready_h
+    smallint portions
+    smallint portions_left
+    decimal score
+    decimal risk
+    decimal price
+    bigint storage_id FK
+  }
+  batch_package {
+    bigint batch_id PK,FK
+    bigint package_id PK,FK
+    decimal grams_used
+    decimal freshness
+    decimal start_temp_c
+  }
+  visit {
+    bigint id PK
+    bigint game_id FK
+    int game_day
+    decimal arrive_h
+    tinyint character_type_id FK
+    int character_id FK
+    enum outcome
+    boolean sick
+  }
+  sale_item {
+    bigint id PK
+    bigint visit_id FK
+    bigint batch_id FK
+    decimal price
+    tinyint currency_id FK
+    boolean refunded
+  }
+  day_summary {
+    bigint game_id PK,FK
+    int game_day PK
+    decimal revenue
+    decimal am_te
+    decimal cogs
+    decimal waste
+    decimal refund
+    decimal profit "tính sẵn"
+  }</pre><script src="../vendor/mermaid-11.4.1.min.js"></script>
+<script>mermaid.initialize({startOnLoad:true,theme:"neutral",er:{useMaxWidth:false}});</script></body></html>

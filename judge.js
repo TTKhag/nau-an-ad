@@ -1,7 +1,7 @@
 // Judging a dished-up bowl against the reference bowl (model v6). Pure functions.
 const fmt = (x, d = 0) => Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d });
-import { TAGS } from "./parse.js?v=8.1";
-import { runScript, dishUp, itemMass, PHYS } from "./sim.js?v=8.1";
+import { TAGS } from "./parse.js?v=8.2";
+import { runScript, dishUp, itemMass, PHYS } from "./sim.js?v=8.2";
 
 const I_THOM = TAGS.indexOf("Thơm");
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));

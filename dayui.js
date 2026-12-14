@@ -1,8 +1,8 @@
 // "Quán một ngày" screen v8: a free day (supermarket, cupboards, kitchen in any order) -> night shop -> summary. Logic lives in day.js.
-import * as D from "./day.js?v=8.1";
-import { ingredientPicker, CAT_ORDER } from "./picker.js?v=8.1";
+import * as D from "./day.js?v=8.2";
+import { ingredientPicker, CAT_ORDER } from "./picker.js?v=8.2";
 
-const SAVE_KEY = "qad81-game";
+const SAVE_KEY = "qad82-game";
 const fmt = (x, d = 0) => (x === null || x === undefined || Number.isNaN(x) ? "–" : Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d }));
 const money = (x) => fmt(Math.round(x));
 function el(tag, attrs = {}, ...kids) {
@@ -113,14 +113,13 @@ const pkName = (l) => `${D.UNIT1[l.unit1] || l.unit1} ${fmt(l.q2)} ${D.UNIT2[l.u
 const leftTxt = (l) => `${fmt(D.left2(l), 1)} ${D.UNIT2[l.unit2] || l.unit2}`;
 function planPanel(forMarket) {
   const G = S.G;
-  const id = forMarket ? S.planDish : S.cookDish, size = forMarket ? S.planSize : S.cookSize;
+  const id = forMarket ? S.planDish : S.cookDish;
   const wrap = el("div", { class: "panel" }, el("h3", { text: forMarket ? "Danh sách cần mua theo món" : "Nấu" }),
     el("div", { class: "row gap wrap-gap" }, dishSelect(id, (v) => { if (forMarket) S.planDish = v; else { S.cookDish = v; S.pick = {}; } render(); }),
-      sizeSelect(size, (v) => { if (forMarket) S.planSize = v; else { S.cookSize = v; S.pick = {}; } render(); }),
-      forMarket ? el("label", { class: "inline" }, "Số mẻ", el("input", { type: "number", class: "num-in in", min: 1, max: 6, value: S.planN, on: { change: (e) => { S.planN = Math.max(1, Math.min(6, Number(e.target.value) || 1)); render(); } } })) : null));
+      forMarket ? el("label", { class: "inline", title: "Chỉ để tính danh sách mua: lượng của bao nhiêu nồi chuẩn" }, "Mua cho số nồi chuẩn", el("input", { type: "number", class: "num-in in", min: 1, max: 6, value: S.planN, on: { change: (e) => { S.planN = Math.max(1, Math.min(6, Number(e.target.value) || 1)); render(); } } })) : null));
   if (!id) return wrap;
   if (forMarket) {
-    let p; try { p = D.planDish(G, id, size); } catch (e) { wrap.append(el("p", { class: "err", text: e.message })); return wrap; }
+    let p; try { p = D.planDish(G, id); } catch (e) { wrap.append(el("p", { class: "err", text: e.message })); return wrap; }
     const cartG = (ing) => G.cart.filter((c) => c.ing === ing).reduce((t, c) => t + c.units * c.pack.g, 0);
     const rows = p.need.map((x) => ({ ...x, need: x.need * S.planN, inCart: cartG(x.ing), miss: Math.max(0, x.need * S.planN - x.have - cartG(x.ing)) }));
     wrap.append(...byCat(rows, (r) => r.cat, (rs) => rs.map((r) => el("tr", {},
@@ -133,13 +132,17 @@ function planPanel(forMarket) {
   // kitchen: choose packages and amounts
   const pick = S.pick || (S.pick = {});
   const toGrams = () => { const o = {}; for (const [ing, m] of Object.entries(pick)) { o[ing] = {}; for (const [lid, q] of Object.entries(m)) { const l = G.lots.find((x) => x.id === lid); if (l) o[ing][lid] = q * D.gPer2(l); } } return o; };
-  let p; try { p = D.planDish(G, id, size, null, toGrams()); } catch (e) { wrap.append(el("p", { class: "err", text: e.message })); return wrap; }
-  const d = S.data.dishes.find((x) => x.id === id);
-  wrap.append(el("p", { class: "desc" }, `Thời gian mẻ: ${fmt(p.minutes)} phút. Chọn khay (gói) và lượng lấy từ mỗi khay; mặc định gợi ý khay hết hạn trước dùng trước. Lấy một phần thì phần còn lại ở nguyên trong khay. Trộn nhiều khay: độ tươi vào bếp = trung bình theo khối lượng.`),
+  let p; try { p = D.planDish(G, id, toGrams()); } catch (e) { wrap.append(el("p", { class: "err", text: e.message })); return wrap; }
+  const cap = S.P.maxPortionsDay, done = G.stats.portions || 0;
+  wrap.append(el("p", { class: "desc" }, `Lấy nguyên liệu từ các khay như ngoài đời: gõ lượng lấy ở từng khay (mặc định gợi ý lượng của nồi chuẩn, khay hết hạn trước dùng trước). Số phần do lượng nguyên liệu quyết định. Lấy một phần thì phần còn lại ở nguyên trong khay. Trộn nhiều khay: độ tươi vào bếp = trung bình theo khối lượng.`),
+    el("div", { class: "hero" }, stat("Ước tính", `${fmt(p.estBowls)} phần`, `nồi chuẩn ${p.stdBowls} phần`), stat("Số nồi", `${p.pots}`, `một nồi tối đa × ${fmt(p.range.hi, 2)} nồi chuẩn`),
+      stat("Hôm nay đã nấu", `${done} / ${cap} phần`, "một người nấu tối đa mỗi ngày")),
+    p.small ? el("p", { class: "warn" }, `Nồi ít (× ${fmt(p.potF, 2)} nồi chuẩn, dưới mức × ${fmt(p.range.lo, 2)}): nấu theo cách chuẩn dễ cạn, khét hoặc kém ngon.`) : null,
+    done + p.estBowls > cap ? el("p", { class: "err" }, `Vượt sức một người trong ngày: còn nấu được khoảng ${Math.max(0, cap - done)} phần.`) : null,
     el("button", { class: "btn ghost small", text: "Gợi ý lại (hết hạn trước dùng trước)", on: { click: () => { S.pick = {}; render(); } } }));
   const sec = byCat(p.need, (x) => x.cat, (xs) => xs.flatMap((x) => {
     const used = Object.fromEntries(x.use.map((u) => [u.lot.id, u.g]));
-    const head = el("tr", { class: "ing-row" }, td(el("b", { text: x.ing })), td(`cần ${fmt(x.need)} ${gOrMl(x.ing)}`, "n"), td(x.chosenG > x.got + 0.5 ? `chọn ${fmt(x.chosenG)}, dùng ${fmt(x.got)} (lấy theo thứ tự)` : `đã chọn ${fmt(x.got)}`, x.got < x.need - 0.5 ? "n bad" : x.chosenG > x.got + 0.5 ? "n warn" : "n good"),
+    const head = el("tr", { class: "ing-row" }, td(el("b", { text: x.ing })), td(`nồi chuẩn ${fmt(x.std)} ${gOrMl(x.ing)}`, "n"), td(`lấy ${fmt(x.got)} (${fmt(x.ratio * 100)} %)`, x.got <= 0.5 ? "n bad" : "n"),
       td(x.Fmix === null ? "" : `độ tươi trung bình ${fmt(x.Fmix, 1)}`), td(x.warn.length ? el("span", { class: x.warn.some((w) => w !== "đang đông") ? "bad" : "warn", text: x.warn.join(", ") }) : ""), td(""));
     const lots = x.all.length ? x.all.map((l) => {
       const F = D.freshOf(G, l), lab = D.freshLabel(G, F);
@@ -152,9 +155,9 @@ function planPanel(forMarket) {
     return [head, ...lots];
   }), ["Gói / nguyên liệu", "", "", "Độ tươi", "Ở đâu / cảnh báo", "Lấy"], []);
   wrap.append(...sec, ...[
-    p.short.length ? el("p", { class: "err" }, `Chưa đủ: ${p.short.map((x) => `${x.ing} (${fmt(x.got)}/${fmt(x.need)} ${gOrMl(x.ing)})`).join(", ")}.`) : null,
+    p.short.length ? el("p", { class: "err" }, `Chưa lấy: ${p.short.map((x) => x.ing).join(", ")}. Món theo công thức cần đủ các nguyên liệu; thiếu thì ra siêu thị mua.`) : null,
     p.need.some((x) => x.warn.includes("đang đông")) ? el("p", { class: "warn" }, "Có gói đang đông: nấu theo thời gian chuẩn thì trong chưa chín (USDA: nấu đồ đông lâu hơn khoảng 50 %). Nên rã đông trước.") : null,
-    el("button", { class: "btn", text: "Nấu mẻ này", disabled: p.short.length > 0, on: { click: () => run(() => { const b = D.cookDish(G, id, size, null, toGrams()); S.pick = {}; return b; },
+    el("button", { class: "btn", text: "Nấu", disabled: p.short.length > 0, on: { click: () => run(() => { const b = D.cookDish(G, id, toGrams()); S.pick = {}; return b; },
       (b) => `${b.name}: ${b.portions} phần, ${fmt(b.score, 1)} điểm, xong ${D.fmtH(b.ready)}${b.risk > 0.005 ? `; rủi ro người ăn ${fmt(b.risk * 100)} % mỗi phần` : ""}.`) } })].filter(Boolean));
   return wrap;
 }
@@ -163,14 +166,12 @@ function dishSelect(value, onchange) {
   return el("select", { class: "in", on: { change: (e) => onchange(e.target.value) } }, el("option", { value: "", text: "Chọn món" }),
     dishList().map((d) => el("option", { value: d.id, text: `${d.id} ${d.name}`, selected: d.id === value })));
 }
-const sizeSelect = (value, onchange) => el("select", { class: "in", on: { change: (e) => onchange(Number(e.target.value)) } },
-  D.BATCH_SIZES.map((s) => el("option", { value: s, text: s === 1 ? "Một mẻ chuẩn" : "Nửa mẻ", selected: s === value })));
 
 // ---------------------------------------------------------------- supermarket
 function marketView() {
   const G = S.G;
   const picker = ingredientPicker({ data: S.data, filter: (n) => !!D.stall(G, n),
-    highlight: S.planDish ? D.planDish(G, S.planDish, S.planSize).need.map((x) => x.ing) : [],
+    highlight: S.planDish ? D.planDish(G, S.planDish).need.map((x) => x.ing) : [],
     info: (n) => { const s = D.stall(G, n), r = s.rows.find((x) => x.left > 0); return r ? `${money(r.price)}/${D.packLabel(r.pack)}${r.promo.label ? ` (${r.promo.label})` : ""} · còn ${fmt(s.left)} gói` : "hết hàng"; },
     onPick: (n) => { S.pickIng = n; render(); } });
   return el("div", { class: "day-grid" },
@@ -347,7 +348,7 @@ function logView() {
 export function offerBatchButton(dishId, script, after) {
   const G = S.G; if (!G || G.phase !== "day" || G.where !== "home") return null;
   return el("button", { class: "btn", text: "Đưa mẻ này vào quầy Quán một ngày (trừ hàng trong tủ)", on: { click: () => {
-    try { const b = D.cookDish(G, dishId, 0, script); persist(); alert(`Đã đưa ${b.portions} phần ${b.name} (${fmt(b.score, 1)} điểm theo độ tươi, nhiệt độ hàng trong tủ) vào quầy.`); S.tab = "bep"; after?.(); }
+    try { const b = D.cookDish(G, dishId, null, script); persist(); alert(`Đã đưa ${b.portions} phần ${b.name} (${fmt(b.score, 1)} điểm theo độ tươi, nhiệt độ hàng trong tủ) vào quầy.`); S.tab = "bep"; after?.(); }
     catch (e) { alert(e.message); } } } });
 }
 export function refreshDay() { if (S.root && S.G) render(); }

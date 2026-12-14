@@ -1,4 +1,4 @@
-# Bếp thử Quán Âm Dương v8.1
+# Bếp thử Quán Âm Dương v8.2
 
 Trang web tĩnh có hai phần, chuyển bằng hai thẻ ngay dưới mục Nạp công thức:
 
@@ -8,6 +8,11 @@ Trang web tĩnh có hai phần, chuyển bằng hai thẻ ngay dưới mục N�
 Thêm trang **Sơ đồ cơ sở dữ liệu** (`csdl/`): sơ đồ quan hệ 36 bảng, `schema.sql` (MySQL 8 / MariaDB) và `seed.sql` (dữ liệu danh mục sinh từ workbook).
 
 ## Quán một ngày (v8.1)
+
+Mới ở v8.2:
+- **Nấu theo lượng nguyên liệu**: bỏ chọn nửa mẻ / một mẻ. Người chơi lấy nguyên liệu từ các khay (mặc định gợi ý lượng nồi chuẩn, đồ nguyên con thì lấy nguyên con); số phần do lượng nguyên liệu cốt lõi quyết định: gà luộc nồi chuẩn 1.500 g = 10 phần, 1 con 1.400 g = 9 phần.
+- **Cỡ nồi** (sheet Cỡ nồi, tính bằng mô phỏng): nhiều hơn một nồi thì tự chia nồi; ít quá thì báo dễ cạn, khét.
+- **Giới hạn một ngày**: một người nấu tối đa 120 phần (tham số maxPortionsDay), đủ bán một đêm khoảng 60 khách.
 
 Mới ở v8.1:
 - **Quy cách đóng gói, 2 bảng đơn vị**: đơn vị sơ cấp (khay, hộp, bó, chai, con...) là đơn vị bán, có mã, NSX, HSD; đơn vị thứ cấp (g, ml, quả, lá) là lượng lấy ra khi nấu. Thịt, cá tươi cắt khay 200, 300, 500 g. Sheet Quy cách đóng gói, Đơn vị sơ cấp, Đơn vị thứ cấp.

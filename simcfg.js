@@ -1,8 +1,8 @@
 // Read the v7 simulation sheets of the workbook (Nhóm nấu, Cách sơ chế, Kịch bản chuẩn, Tham số mô phỏng, Đơn vị và quy cách,
 // Danh mục NL column "Nhóm nấu") and turn them into the simulator config. Also applies the workbook's parameters to the engine.
-import { buildCfg } from "./cfgload.js?v=8.1";
-import { PHYS } from "./sim.js?v=8.1";
-import { DIM_W, TASTE_SENS, SIM } from "./judge.js?v=8.1";
+import { buildCfg } from "./cfgload.js?v=8.2";
+import { PHYS } from "./sim.js?v=8.2";
+import { DIM_W, TASTE_SENS, SIM } from "./judge.js?v=8.2";
 
 const KIND = { "Vật thể": "item", "Gia vị": "season", "Dầu mỡ": "oil", "Nước": "water", "Nước có vị": "liquid" };
 const str = (v) => (v === null || v === undefined ? "" : String(v).trim());

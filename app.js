@@ -1,13 +1,13 @@
 // UI wiring for the v7 kitchen. All cooking physics live in sim.js, all judging in judge.js.
 import * as XLSX from "./vendor/xlsx-0.18.5.mjs";
-import { parseWorkbook, TAGS } from "./parse.js?v=8.1";
-import { readSimWorkbook } from "./simcfg.js?v=8.1";
-import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, itemStats, itemSafe, eggState, FIRE_VN, PHYS } from "./sim.js?v=8.1";
-import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js?v=8.1";
-import { runCases } from "./cases.js?v=8.1";
-import { readDayParams } from "./day.js?v=8.1";
-import { ingredientPicker } from "./picker.js?v=8.1";
-import { initDay, offerBatchButton, refreshDay } from "./dayui.js?v=8.1";
+import { parseWorkbook, TAGS } from "./parse.js?v=8.2";
+import { readSimWorkbook } from "./simcfg.js?v=8.2";
+import { newKitchen, cloneKitchen, act, runScript, vesselState, itemDone, itemMass, itemStats, itemSafe, eggState, FIRE_VN, PHYS } from "./sim.js?v=8.2";
+import { buildRef, judge, roleMapper, scaleScript, DIM_W } from "./judge.js?v=8.2";
+import { runCases } from "./cases.js?v=8.2";
+import { readDayParams } from "./day.js?v=8.2";
+import { ingredientPicker } from "./picker.js?v=8.2";
+import { initDay, offerBatchButton, refreshDay } from "./dayui.js?v=8.2";
 
 const $ = (s) => document.querySelector(s);
 const fmt = (x, d = 0) => (x === null || x === undefined || x === "" || Number.isNaN(x) ? "–" : Number(x).toLocaleString("vi-VN", { maximumFractionDigits: d }));

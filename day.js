@@ -2,10 +2,10 @@
 // Pure logic (no DOM). Every parameter comes from the workbook sheet "Tham số quán". Deterministic for a given seed.
 // Food is bought as packages (code, production date NSX, use-by date HSD) like a Bách hóa XANH shelf; every package ages by where it is kept,
 // freezes and thaws by Plank's equation, and can still be cooked when spoiled (lower score, risk of making the eater ill).
-import { runScript } from "./sim.js?v=8.1";
-import { buildRef, judge, roleMapper, scaleScript } from "./judge.js?v=8.1";
+import { runScript } from "./sim.js?v=8.2";
+import { buildRef, judge, roleMapper, scaleScript } from "./judge.js?v=8.2";
 
-export const VERSION = 81;
+export const VERSION = 82;
 // ---------------------------------------------------------------- parameters
 const str = (v) => (v === null || v === undefined ? "" : String(v).trim());
 const num = (v, d = 0) => { if (v === null || v === undefined || v === "") return d; const n = Number(String(v).replace(",", ".")); return Number.isFinite(n) ? n : d; };
@@ -23,6 +23,9 @@ export function readDayParams(XLSX, wb) {
     const i = k.indexOf(".");
     if (i > 0) (P[k.slice(0, i)] ||= {})[k.slice(i + 1)] = v; else P[k] = v;
   }
+  // pot size range per dish (computed by simulation, sheet Cỡ nồi)
+  const pr = wb.Sheets["Cỡ nồi"];
+  if (pr) { P.potRange = {}; for (const r of XLSX.utils.sheet_to_json(pr, { header: 1, raw: true, defval: null }).slice(3)) if (r?.[0]) P.potRange[str(r[0])] = { lo: num(r[3], 0.5), hi: num(r[4], 1.5) }; }
   // packaging: one row per shelf product (primary unit = what carries a code and a use-by date)
   const pk = wb.Sheets["Quy cách đóng gói"];
   if (!pk) return null;
@@ -183,7 +186,7 @@ function startDay(G) {
   G.cart = [];
   G.stats = { day: G.day, spend: 0, revenue: 0, amTe: 0, cogs: 0, waste: 0, wasteItems: [], customers: { nguoi: 0, ma: 0 }, served: { nguoi: 0, ma: 0 },
     leftWait: { nguoi: 0, ma: 0 }, leftNoDish: { nguoi: 0, ma: 0 }, notInterested: { nguoi: 0, ma: 0 }, sick: { nguoi: 0, ma: 0 }, refund: 0,
-    sold: {}, repStart: { ...G.rep }, cashStart: G.cash, cooked: [], trips: 0 };
+    sold: {}, repStart: { ...G.rep }, cashStart: G.cash, cooked: [], trips: 0, portions: 0 };
   G.burners = Array.from({ length: G.P.burners }, () => G.hour);
   prepareMarket(G);
 }
@@ -439,68 +442,137 @@ export function stockOf(G, ing) { return G.lots.filter((l) => l.kind === "raw" &
 
 // ---------------------------------------------------------------- kitchen
 const freeIng = (G, ing) => isWaterCat(G.data.dm[ing]);
-/** Batch sizes offered: half or one standard batch (the kitchen model is physical, a tripled pot with standard times is not the same dish). */
-export const BATCH_SIZES = [0.5, 1];
 /** order the packages of an ingredient would be used in: first to expire first (FEFO) */
 const fefo = (G, ing) => G.lots.filter((l) => l.kind === "raw" && l.ing === ing && usableZone(l.zone)).sort((a, b) => daysLeft(G, a) - daysLeft(G, b));
-/** what a batch needs and which packages it would take. pick = { ingredient: { lotId: grams } } chosen by the cook; otherwise first to expire first.
- *  Several packages mixed: the freshness reaching the kitchen is the gram-weighted mean F = Σ(g_i × F_i) / Σ g_i. */
-export function planDish(G, dishId, size = 1, script = null, pick = null) {
-  if (!script && !BATCH_SIZES.includes(size)) throw new Error("Cỡ mẻ chỉ là nửa mẻ hoặc một mẻ chuẩn; muốn nhiều hơn thì nấu nhiều mẻ.");
-  const sc = script || scaleScript(G.cfg.scripts[dishId], size, G.cfg.spec);
-  const k = runScript(G.data, G.cfg, sc, { roleOf: roleMapper(G.data, dishId) });
-  const need = Object.entries(k.bought).filter(([ing]) => !freeIng(G, ing)).map(([ing, g]) => {
-    const all = fefo(G, ing); let use = [];
+function refOf(G, dishId) { return ((G._refs ||= {})[dishId] ||= buildRef(G.data, G.cfg, dishId)); }
+/** the standard pot of a dish: grams of each ingredient, bowls, the roles that decide how many bowls (core roles) */
+export function stdPot(G, dishId) {
+  return ((G._std ||= {})[dishId] ||= (() => {
+    const sc = G.cfg.scripts[dishId];
+    const k = runScript(G.data, G.cfg, sc, { roleOf: roleMapper(G.data, dishId) });
+    const serve = sc.find((a) => a[0] === "serve");
+    const role = roleMapper(G.data, dishId), core = refOf(G, dishId).core;
+    const grams = Object.fromEntries(Object.entries(k.bought).filter(([ing]) => !freeIng(G, ing)));
+    return { grams, bowls: serve?.[4] || 10, core: Object.keys(grams).filter((i) => core.has(role(i))), minutes: k.t };
+  })());
+}
+/** whole-piece size (g) of what the cook takes: one chicken, one egg; null for goods measured by weight */
+function pieceG(G, ing, use) {
+  if (!G.cfg.spec?.[ing]?.countUse) return null;
+  const tot = use.reduce((t, u) => t + u.g, 0);
+  const one = (lot) => (lot.unit2 !== "g" && lot.unit2 !== "ml" ? lot.g / lot.q2 : PIECE_UNITS.has(lot.unit1) ? lot.g : G.cfg.spec[ing].avgG || lot.g);
+  return use.reduce((t, u) => t + u.g * one(u.lot), 0) / Math.max(1e-9, tot);
+}
+/** primary units that are one whole piece (one chicken, one fish, one fruit) */
+const PIECE_UNITS = new Set(["con", "cai", "trai", "qua", "cay", "mieng", "nai", "bo2", "lat", "o"]);
+/** pot size range (factor of the standard pot) in which the standard technique keeps ≥ 95 points (sheet Cỡ nồi) */
+export const potRange = (G, dishId) => G.P.potRange?.[dishId] || { lo: 0.5, hi: 1.5 };
+
+/** What the cook takes for a dish. The cook chooses packages and grams (pick = { ingredient: { lotId: grams } }); untouched ingredients
+ *  default to the standard amount, first to expire first. Bowls follow the amounts: bowls = floor(standard bowls × smallest ratio of a
+ *  core ingredient to its standard amount). Too much for one pot: split into several pots (each within the pot range). */
+export function planDish(G, dishId, pick = null, script = null) {
+  const std = script ? null : stdPot(G, dishId);
+  let target;
+  if (script) { const k = runScript(G.data, G.cfg, script, { roleOf: roleMapper(G.data, dishId) }); target = Object.fromEntries(Object.entries(k.bought).filter(([ing]) => !freeIng(G, ing))); }
+  else target = std.grams;
+  const need = Object.entries(target).map(([ing, g]) => {
+    const all = fefo(G, ing); const use = [];
     const chosen = pick?.[ing];
     if (chosen && Object.keys(chosen).length) {
-      let left = g;
-      for (const [id, want] of Object.entries(chosen)) {
-        const lot = all.find((l) => l.id === id); if (!lot || !(want > 0) || left <= 0) continue;
-        const take = Math.min(want, lot.grams, left); left -= take; use.push({ lot, g: take });
-      }
-    } else { let left = g; for (const lot of all) { if (left <= 0) break; const take = Math.min(left, lot.grams); left -= take; use.push({ lot, g: take }); } }
+      for (const [id, want] of Object.entries(chosen)) { const lot = all.find((l) => l.id === id); if (!lot || !(want > 0)) continue; use.push({ lot, g: Math.min(want, lot.grams) }); }
+    } else if (all.length && PIECE_UNITS.has(all[0].unit1) && !script) {
+      // whole pieces (a chicken, a fish): as many whole pieces as come closest to the standard amount
+      const n = Math.max(1, Math.round(g / all[0].g));
+      for (const lot of all.slice(0, n)) use.push({ lot, g: lot.grams });
+    } else if (all.length && all[0].unit2 !== "g" && all[0].unit2 !== "ml" && !script) {
+      // counted units (eggs): whole units
+      const one = all[0].g / all[0].q2; let left = Math.max(1, Math.round(g / one)) * one;
+      for (const lot of all) { if (left <= 0.01) break; const take = Math.min(left, lot.grams); left -= take; use.push({ lot, g: take }); }
+    } else { let left = g; for (const lot of all) { if (left <= 0.01) break; const take = Math.min(left, lot.grams); left -= take; use.push({ lot, g: take }); } }
     const got = use.reduce((t, u) => t + u.g, 0);
-    const chosenG = chosen ? Object.entries(chosen).reduce((t, [id, w]) => t + Math.min(w || 0, all.find((l) => l.id === id)?.grams || 0), 0) : got;
     const Fmix = got > 0 ? use.reduce((t, u) => t + u.g * freshOf(G, u.lot), 0) / got : null;
     const warn = [];
     if (use.some((u) => u.lot.ice > 0.05)) warn.push("đang đông");
     if (use.some((u) => freshOf(G, u.lot) < G.data.P.thrK)) warn.push("hư hỏng");
     if (use.some((u) => unsafe(G, u.lot))) warn.push("để ngoài quá giờ");
-    return { ing, cat: catOf(G, ing), need: g, have: stockOf(G, ing), got, chosenG, all, use, Fmix, warn, picked: !!(chosen && Object.keys(chosen).length) };
+    return { ing, cat: catOf(G, ing), std: g, need: g, have: stockOf(G, ing), got, chosenG: got, all, use, Fmix, warn, ratio: got / g, picked: !!(chosen && Object.keys(chosen).length) };
   });
-  return { script: sc, minutes: k.t, need, short: need.filter((x) => x.got < x.need - 0.5) };
+  // script from the Bếp thử: exact amounts, one pot
+  if (script) return { script, need, short: need.filter((x) => x.got < x.need - 0.5), pots: 1, estBowls: null, fPot: 1 };
+  const short = need.filter((x) => x.got <= 0.5);
+  const mass = (k) => need.reduce((t, x) => t + x[k], 0);
+  const fPot = mass("got") / Math.max(1e-9, mass("std"));
+  const r = potRange(G, dishId);
+  const pots = Math.max(1, Math.ceil(fPot / r.hi - 1e-9));
+  const coreRows = need.filter((x) => std.core.includes(x.ing));
+  const rMin = Math.min(...(coreRows.length ? coreRows : need).map((x) => x.ratio));
+  const estBowls = short.length ? 0 : Math.floor(std.bowls * rMin / pots + 1e-9) * pots;
+  return { need, short, fPot, pots, potF: fPot / pots, range: r, small: fPot / pots < r.lo, estBowls, stdBowls: std.bowls, coreIngs: std.core };
 }
-function refOf(G, dishId) { return ((G._refs ||= {})[dishId] ||= buildRef(G.data, G.cfg, dishId)); }
+/** the script of one pot: the standard technique, every quantity scaled to what the cook put in (per ingredient), water to the pot size */
+function potScript(G, dishId, plan, share) {
+  const std = stdPot(G, dishId), sc = scaleScript(G.cfg.scripts[dishId], plan.potF, G.cfg.spec);
+  const rows = Object.fromEntries(plan.need.map((x) => [x.ing, x]));
+  const takes = {}; for (const a of G.cfg.scripts[dishId]) if (a[0] === "take") takes[a[2]] = (takes[a[2]] || 0) + a[3];
+  const bowls = Math.max(1, Math.floor(std.bowls * Math.min(...(std.core.length ? std.core : Object.keys(rows)).map((i) => rows[i]?.ratio ?? 1)) / plan.pots + 1e-9));
+  const orig = G.cfg.scripts[dishId];
+  return sc.map((b, n) => {
+    const a = orig[n], x = rows[a[2]];
+    if (a[0] === "take" && x) {
+      const g = x.got * share;
+      const pg = pieceG(G, a[2], x.use);
+      if (pg) { b[3] = Math.max(0.5, Math.round(((g / pg) * a[3]) / takes[a[2]] * 2) / 2); b[5] = pg; }
+      else b[3] = +((g * a[3]) / takes[a[2]]).toFixed(2);
+    }
+    if (a[0] === "season" && x) b[3] = +(a[3] * x.ratio / plan.pots).toFixed(2);
+    if (a[0] === "marinate") b[2] = a[2].map(([i, q]) => [i, +(q * (rows[i]?.ratio ?? plan.fPot) / plan.pots).toFixed(2)]);
+    if (a[0] === "serve") { b[3] = (a[3] || []).map(([i, q]) => [i, +(q * (rows[i]?.ratio ?? plan.fPot) / plan.pots).toFixed(2)]); b[4] = bowls; }
+    return b;
+  });
+}
 
-/** cook a batch from the packages at home: freshness and starting temperature (frozen or not) go into the kitchen; spoiled food raises the risk */
-export function cookDish(G, dishId, size = 1, script = null, pick = null) {
+/** cook what the cook chose; freshness and starting temperature (frozen or not) go into the kitchen; spoiled food raises the risk.
+ *  A day's cooking is limited to what one cook can make (maxPortionsDay). */
+export function cookDish(G, dishId, pick = null, script = null) {
   if (G.phase !== "day") throw new Error("Giờ này không nấu được.");
   if (G.where !== "home") throw new Error("Đang ở siêu thị: về nhà rồi mới nấu.");
-  const plan = planDish(G, dishId, size, script, pick);
-  if (plan.short.length) throw new Error("Thiếu nguyên liệu: " + plan.short.map((x) => x.picked && x.have >= x.need - 0.5 ? `${x.ing} cần ${fmtN(x.need)} g, mới chọn ${fmtN(x.got)} g` : `${x.ing} cần ${fmtN(x.need)} g, có ${fmtN(x.have)} g`).join("; "));
-  let cost = 0; const freshIng = {}, T0Ing = {}, used = []; let okAll = 1;
-  for (const { ing, need, use } of plan.need) {
+  const plan = planDish(G, dishId, pick, script);
+  if (plan.short.length) throw new Error(script ? "Thiếu nguyên liệu: " + plan.short.map((x) => `${x.ing} cần ${fmtN(x.need)} g, có ${fmtN(x.have)} g`).join("; ")
+    : "Chưa lấy: " + plan.short.map((x) => x.ing).join(", ") + " (món theo công thức cần đủ các nguyên liệu; muốn bỏ bớt thì nấu ở Bếp thử, chế độ Bếp tự do).");
+  let cost = 0; const freshIng = {}, T0Ing = {}; let okAll = 1;
+  for (const { ing, got, use } of plan.need) {
     let wF = 0, wT = 0, wR = 0;
-    for (const { lot, g } of use) {
-      wF += g * freshOf(G, lot); wT += g * startT(G, lot); wR += g * lotRisk(G, lot);
-      used.push({ ing, code: lot.code, g, ice: lot.ice, F: freshOf(G, lot) });
-      lot.grams -= g; lot.opened = true; cost += g * lot.unitCostG;
-    }
-    freshIng[ing] = wF / need; T0Ing[ing] = wT / need; okAll *= 1 - wR / need;
+    for (const { lot, g } of use) { wF += g * freshOf(G, lot); wT += g * startT(G, lot); wR += g * lotRisk(G, lot); cost += g * lot.unitCostG; }
+    freshIng[ing] = wF / got; T0Ing[ing] = wT / got; okAll *= 1 - wR / got;
   }
+  const scripts = script ? [script] : Array.from({ length: plan.pots }, () => potScript(G, dishId, plan, 1 / plan.pots));
+  const ref = refOf(G, dishId); let bowls = 0, scoreSum = 0, wSum = 0, minutes = 0; const reasons = [];
+  for (const sc of scripts) {
+    let k;
+    try { k = runScript(G.data, G.cfg, sc, { roleOf: roleMapper(G.data, dishId), freshIng, T0Ing }); }
+    catch (e) { throw new Error(`Nồi này nấu theo cách chuẩn không thành (${e.message}). Lượng nguyên liệu lệch nhiều so với công thức: chỉnh lại, hoặc nấu ở Bếp thử, chế độ Bếp tự do.`); }
+    for (const [ing, g] of Object.entries(k.bought)) if (freeIng(G, ing)) cost += g * (G.data.dm[ing]?.priceG || 0);
+    const j = judge(G.data, G.cfg, dishId, k, k.served, ref);
+    const n = j.total > 0 ? j.bowl.bowls : 0;
+    bowls += n; scoreSum += j.total * j.bowl.bowls; wSum += j.bowl.bowls; minutes = Math.max(minutes, k.t); reasons.push(...j.reasons);
+  }
+  const score = wSum ? scoreSum / wSum : 0;
+  const cap = G.P.maxPortionsDay ?? Infinity, done = G.stats.portions || 0;
+  if (done + bowls > cap) throw new Error(`Một người chỉ nấu được khoảng ${cap} phần một ngày: hôm nay đã nấu ${done} phần, mẻ này ${bowls} phần. Bớt nguyên liệu lại.`);
+  // take the food out of its packages
+  for (const { use } of plan.need) for (const { lot, g } of use) { lot.grams -= g; lot.opened = true; }
   G.lots = G.lots.filter((l) => l.kind !== "raw" || l.grams > 0.5);
-  const k = runScript(G.data, G.cfg, plan.script, { roleOf: roleMapper(G.data, dishId), freshIng, T0Ing });
-  for (const [ing, g] of Object.entries(k.bought)) if (freeIng(G, ing)) cost += g * (G.data.dm[ing]?.priceG || 0);
-  const j = judge(G.data, G.cfg, dishId, k, k.served, refOf(G, dishId));
-  const bi = G.burners.indexOf(Math.min(...G.burners));
-  const start = Math.max(G.hour, G.burners[bi]), ready = start + k.t / 60;
-  G.burners[bi] = ready;
+  // every pot takes a burner
+  let ready = G.hour;
+  for (let p = 0; p < scripts.length; p++) { const bi = G.burners.indexOf(Math.min(...G.burners)); const st = Math.max(G.hour, G.burners[bi]); G.burners[bi] = st + minutes / 60; ready = Math.max(ready, G.burners[bi]); }
   const dish = G.data.dishes.find((d) => d.id === dishId);
-  const b = { id: `B${G.nextId++}`, dishId, name: dish.name, portions: j.bowl.bowls, left: j.total > 0 ? j.bowl.bowls : 0, score: j.total, grade: j.grade,
-    reasons: j.reasons, cost: Math.round(cost), costPortion: cost / Math.max(1, j.bowl.bowls), start, ready, price: defaultPrice(G, dish), freshIng, T0Ing, used,
-    risk: 1 - okAll, day: G.day, reheated: false };
+  const b = { id: `B${G.nextId++}`, dishId, name: dish.name, portions: bowls, left: bowls, score: bowls ? score : 0, reasons: [...new Set(reasons)], cost: Math.round(cost),
+    costPortion: cost / Math.max(1, bowls), start: G.hour, ready, price: defaultPrice(G, dish), freshIng, T0Ing, pots: scripts.length, risk: 1 - okAll, day: G.day, reheated: false,
+    used: plan.need.flatMap((x) => x.use.map((u) => ({ ing: x.ing, code: u.lot.code, g: u.g }))) };
+  G.stats.portions = done + bowls;
   G.batches.push(b); G.stats.cooked.push({ id: b.id, name: b.name, portions: b.portions, score: b.score, cost: b.cost, risk: b.risk });
-  say(G, `Nấu ${dish.name}: ${b.portions} phần, ${fmtN(b.score, 1)} điểm, xong lúc ${fmtH(ready)} (bếp ${bi + 1})${b.risk > 0.005 ? `, rủi ro người ăn ${fmtN(b.risk * 100, 0)} %` : ""}.`);
+  say(G, `Nấu ${dish.name}${scripts.length > 1 ? ` (${scripts.length} nồi)` : ""}: ${b.portions} phần, ${fmtN(b.score, 1)} điểm, xong lúc ${fmtH(ready)}${b.risk > 0.005 ? `, rủi ro người ăn ${fmtN(b.risk * 100, 0)} %` : ""}.`);
   return b;
 }
 /** default selling price: what regulars pay at a real shop (giá khách quen), else the market price */
@@ -651,7 +723,7 @@ export function nextDay(G) {
 }
 
 // ---------------------------------------------------------------- save / load
-export function saveGame(G) { const { data, cfg, _refs, ...rest } = G; return JSON.stringify(rest); }
+export function saveGame(G) { const { data, cfg, _refs, _std, ...rest } = G; return JSON.stringify(rest); }
 export function loadGame(data, cfg, P, json) {
   const G = JSON.parse(json);
   if (G.v !== VERSION) throw new Error("Tệp tiến trình của bản cũ, không dùng được với bản này.");
